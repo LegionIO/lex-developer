@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.2] - 2026-12-30
+
+### Added
+- Opt-in tenant-scoped immutable project requests and binary material through native Data models and migration discovery.
+- Synchronous project material helpers, exact revision lookup and generation-checked external-effect evidence with immutable replay receipts.
+- Canonical schema-1 receipt and successor-input commitments, with recovery across Data connection reopen.
+
+### Fixed
+- Preserve the planner's shared context cache keys with native helpers, retain context in implementation and feedback prompts, and extract typed LLM responses.
+- Keep runner logging and malformed-context handling visible while splitting implementation work into focused private methods.
+
 ## [0.1.1] - 2026-04-22
 
 ### Fixed

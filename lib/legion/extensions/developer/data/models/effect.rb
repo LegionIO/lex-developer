@@ -1,0 +1,134 @@
+# frozen_string_literal: true
+
+require 'sequel'
+require 'legion/logging/helper'
+require 'legion/extensions/developer/helpers/project_schema'
+
+module Legion
+  module Data
+    module Model
+      module Developer
+        class DeveloperEffect < Sequel::Model
+          include Legion::Logging::Helper
+          include Legion::JSON::Helper
+
+          TRANSITIONS = { 'absent' => %w[admitted], 'admitted' => %w[submitted refused uncertain],
+                          'submitted' => %w[completed refused uncertain], 'uncertain' => %w[submitted completed refused uncertain] }.freeze
+
+          class << self
+            include Legion::Logging::Helper
+            include Legion::Extensions::Developer::Helpers::ProjectSchema
+
+            def commit_transition(scope_ref:, operation_id:, input_digest:, expected_state:, state:, payload:, task_context:,
+                                  **comparison)
+              tenant_id = tenant(task_context: task_context)
+              has_evidence = evidence(value: payload, terminal: state.to_s == 'completed')
+              encoded = bytes(value: payload)
+              reject! if encoded.bytesize > Legion::Extensions::Developer::Helpers::ProjectRequest.settings[:custody][:max_material_bytes]
+              identity_bytes = immutable_identity(payload: payload)
+              reject!(reason: :effect_conflict) unless payload.dig(:request, :tenant_id) == tenant_id && payload.dig(:input, :digest) == input_digest
+              request = effect_request(payload: payload, scope_ref: scope_ref, tenant_id: tenant_id)
+              operation = request.request.fetch(:operations)[operation_id.to_sym]
+              declared = operation&.slice(:action, :destination, :input_ref)
+              actual = payload.slice(:action, :destination).merge(input_ref: payload.dig(:input, :reference))
+              reject!(reason: :effect_conflict) unless declared == actual
+              material = Legion::Data::Model::Developer::DeveloperMaterial.where(tenant_id: tenant_id, request_id: request.id, scope_ref: scope_ref,
+                                                                                 reference: payload.dig(:input, :reference), digest: input_digest).first
+              reject!(reason: :unavailable_material) unless material
+              material.material
+              assignment = Legion::Extensions::Developer::Helpers::ProjectRequest.resolve_assignment(
+                scope_ref: scope_ref, operation_id: operation_id, input_ref: operation[:input_ref], input_digest: input_digest,
+                action: operation[:action], task_context: task_context
+              )
+              reject!(reason: assignment[:reason]) unless assignment[:success]
+              context = operation_context(task_context: task_context)
+              unless context[:task_id] == payload.dig(:effect, :task_id) && (context[:master_id] || context[:task_id]) == payload.dig(:effect, :root_task_id)
+                reject!(reason: :effect_conflict)
+              end
+              key = { tenant_id: tenant_id, scope_ref: scope_ref, operation_id: operation_id }
+              values = { request_id: request.id, reference: operation.fetch(:effect_receipt_ref), input_digest: input_digest,
+                         identity_bytes: Sequel.blob(identity_bytes), state: state.to_s,
+                         payload_bytes: Sequel.blob(encoded), payload_digest: digest(bytes: encoded),
+                         evidence_bytes: has_evidence ? Sequel.blob(encoded) : nil, evidence_digest: has_evidence ? digest(bytes: encoded) : nil }
+              transition(key: key, values: values, expected_state: expected_state.to_s,
+                         expected_generation: comparison[:expected_generation], expected_receipt_digest: comparison[:expected_receipt_digest])
+            end
+
+            private
+
+            def immutable_identity(payload:)
+              identity = payload.slice(:action, :destination, :request, :input)
+              identity[:effect] = payload.fetch(:effect).slice(:kind, :task_id, :root_task_id)
+              bytes(value: identity)
+            end
+
+            def effect_request(payload:, scope_ref:, tenant_id:)
+              identity = payload.fetch(:request)
+              query = { tenant_id: tenant_id, scope_ref: scope_ref, project_ref: identity[:project_ref], request_ref: identity[:request_ref],
+                        revision: identity[:request_revision], request_digest: identity[:request_digest] }
+              request = Legion::Data::Model::Developer::DeveloperRequest.where(query).first
+              reject!(reason: :effect_conflict) unless request
+              request.request
+              request
+            end
+
+            def insert_intent(key:, values:, expected_state:)
+              reject!(reason: :effect_conflict) unless expected_state == 'absent' && values[:state] == 'admitted'
+              db.transaction(savepoint: true) { create(key.merge(values, generation: 1, created_at: Time.now.utc)) }
+            rescue Sequel::UniqueConstraintViolation => e
+              handle_exception(e, level: :warn, operation: :commit_project_effect)
+              where(key).first
+            end
+
+            def compare_transition(record:, values:, expected_state:, expected_generation:, expected_receipt_digest:)
+              original = json_load(record[:payload_bytes].to_s).dig(:effect, :identity)
+              proposed = json_load(values[:payload_bytes].to_s).dig(:effect, :identity)
+              unless record[:state] == expected_state && record[:generation] == expected_generation && record[:payload_digest] == expected_receipt_digest &&
+                     Legion::Data::Model::Developer::DeveloperEffect::TRANSITIONS.fetch(expected_state,
+                                                                                        []).include?(values[:state]) && (original.nil? || original == proposed)
+                reject!(reason: :effect_conflict)
+              end
+            end
+
+            def transition(key:, values:, expected_state:, expected_generation:, expected_receipt_digest:)
+              result = nil
+              db.transaction(mode: db.database_type == :sqlite ? :immediate : nil) do
+                result = where(key).first
+                result ||= insert_intent(key: key, values: values, expected_state: expected_state)
+                reject!(reason: :effect_conflict) unless result && result[:identity_bytes].to_s.b == values[:identity_bytes].to_s.b
+                next if result[:state] == values[:state] && result[:payload_bytes].to_s.b == values[:payload_bytes].to_s.b
+
+                compare_transition(record: result, values: values, expected_state: expected_state,
+                                   expected_generation: expected_generation, expected_receipt_digest: expected_receipt_digest)
+                updates = values.merge(generation: result[:generation] + 1)
+                unless where(key.merge(generation: result[:generation], payload_digest: result[:payload_digest], state: expected_state)).update(updates) == 1
+                  reject!(reason: :effect_conflict)
+                end
+                result = where(key).first
+              end
+              result
+            end
+          end
+
+          def receipt(**)
+            return unless self[:evidence_bytes]
+
+            encoded = self[:evidence_bytes].to_s
+            unless Legion::Extensions::Developer::Helpers::ProjectSchema.digest(bytes: encoded) == self[:evidence_digest]
+              Legion::Extensions::Developer::Helpers::ProjectSchema.reject!(reason: :digest_mismatch)
+            end
+            { reference: self[:reference], digest: self[:evidence_digest], payload: json_load(encoded) }
+          end
+
+          def before_update
+            Legion::Extensions::Developer::Helpers::ProjectSchema.reject!(reason: :effect_conflict)
+          end
+
+          def before_destroy
+            Legion::Extensions::Developer::Helpers::ProjectSchema.reject!(reason: :effect_conflict)
+          end
+        end
+      end
+    end
+  end
+end

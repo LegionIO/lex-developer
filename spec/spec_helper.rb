@@ -5,9 +5,12 @@ require 'json'
 require 'legion/logging'
 require 'legion/json'
 require 'legion/cache'
+require 'legion/cache/helper'
 require 'legion/crypt'
 require 'legion/data'
+require 'legion/data/helper'
 require 'legion/settings'
+require 'legion/settings/helper'
 require 'legion/transport'
 
 # Stub Legion::Extensions::Helpers::Lex when running standalone
@@ -16,6 +19,12 @@ unless defined?(Legion::Extensions::Helpers::Lex)
     module Extensions
       module Helpers
         module Lex
+          include Legion::Settings::Helper
+          include Legion::Logging::Helper
+          include Legion::JSON::Helper
+          include Legion::Data::Helper
+          include Legion::Cache::Helper
+
           def self.included(base)
             base.extend(ClassMethods)
             base.extend base if base.instance_of?(Module)
@@ -53,7 +62,7 @@ module Legion
       @store[key]
     end
 
-    def self.set(key, value, ttl: nil) # rubocop:disable Lint/UnusedMethodArgument
+    def self.set(key, value, **)
       @store[key] = value
     end
 
@@ -71,8 +80,13 @@ end
 module Legion
   module LLM
     module Prompt
-      def self.dispatch(_prompt, **_kwargs)
-        {
+      class Response < Hash
+        def message = slice(:content)
+        def routing = slice(:model, :provider)
+      end
+
+      def self.dispatch(_prompt, **)
+        Legion::LLM::Prompt::Response[
           content:  <<~RESPONSE,
             I'll fix the sandbox timeout issue.
 
@@ -94,22 +108,8 @@ module Legion
           RESPONSE
           model:    'stub',
           provider: 'stub'
-        }
+        ]
       end
-    end
-  end
-end
-
-# Stub Legion::JSON for testing
-module Legion
-  module JSON
-    def self.dump(object = nil, pretty: false, **kwargs) # rubocop:disable Lint/UnusedMethodArgument
-      data = object.nil? ? kwargs : object
-      ::JSON.generate(data)
-    end
-
-    def self.load(str)
-      ::JSON.parse(str, symbolize_names: true)
     end
   end
 end
@@ -118,7 +118,7 @@ end
 module Exec
   module Helpers
     module RepoMaterializer
-      def self.materialize(work_item:, credential_provider: nil, **) # rubocop:disable Lint/UnusedMethodArgument
+      def self.materialize(work_item:, **)
         branch = "fleet/fix-#{work_item.dig(:repo, :name).to_s.gsub(/[^a-zA-Z0-9_-]/, '-')}-#{work_item[:source_ref].to_s.scan(/\d+/).last}"
         worktree_path = File.join(Dir.home, '.legionio', 'fleet', 'worktrees', work_item[:work_item_id].to_s)
         Legion::Cache.set("fleet:worktree:#{work_item[:work_item_id]}", branch)
@@ -127,14 +127,14 @@ module Exec
     end
 
     module VerifiedWrite
-      def self.write(path:, content:, **) # rubocop:disable Lint/UnusedMethodArgument
+      def self.write(**)
         # No-op in tests
         true
       end
     end
 
     module Worktree
-      def self.remove(task_id:, **) # rubocop:disable Lint/UnusedMethodArgument
+      def self.remove(**)
         # No-op in tests
         true
       end
@@ -143,15 +143,15 @@ module Exec
 
   module Runners
     module Git
-      def self.add(path:, files:, **) # rubocop:disable Lint/UnusedMethodArgument
+      def self.add(**)
         true
       end
 
-      def self.commit(path:, message:, **) # rubocop:disable Lint/UnusedMethodArgument
+      def self.commit(**)
         true
       end
 
-      def self.push(path:, branch:, **) # rubocop:disable Lint/UnusedMethodArgument
+      def self.push(**)
         true
       end
     end
