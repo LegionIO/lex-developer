@@ -30,7 +30,7 @@ module Legion
                     db.transaction(savepoint: true) { result = create(attributes) }
                   rescue Sequel::UniqueConstraintViolation => e
                     handle_exception(e, level: :warn, operation: :commit_project_material)
-                    result = where(key).first
+                    result = where(key).for_update.first
                   end
                 end
                 matching = result && %i[request_id role byte_length digest].all? { |field| result[field] == attributes[field] }

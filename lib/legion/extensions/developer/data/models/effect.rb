@@ -77,7 +77,7 @@ module Legion
               db.transaction(savepoint: true) { create(key.merge(values, generation: 1, created_at: Time.now.utc)) }
             rescue Sequel::UniqueConstraintViolation => e
               handle_exception(e, level: :warn, operation: :commit_project_effect)
-              where(key).first
+              where(key).for_update.first
             end
 
             def compare_transition(record:, values:, expected_state:, expected_generation:, expected_receipt_digest:)
@@ -103,7 +103,7 @@ module Legion
                 updates = values.merge(generation: result[:generation] + 1)
                 changed = where(key.merge(generation: result[:generation], payload_digest: result[:payload_digest], state: expected_state)).update(updates)
                 unless changed == 1
-                  result = where(key).first
+                  result = where(key).for_update.first
                   reject!(reason: :effect_conflict) unless identical_transition?(record: result, values: values)
                   next
                 end

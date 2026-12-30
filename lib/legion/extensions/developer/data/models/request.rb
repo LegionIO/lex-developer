@@ -38,7 +38,7 @@ module Legion
                   end
                 rescue Sequel::UniqueConstraintViolation => e
                   handle_exception(e, level: :warn, operation: :record_project_request)
-                  result = rows.where(revision: revision).first
+                  result = rows.where(revision: revision).for_update.first
                   unless result && result[:request_bytes].to_s.b == encoded.b && result[:previous_revision] == expected_revision
                     reject!(reason: :request_conflict)
                   end
