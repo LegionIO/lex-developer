@@ -325,9 +325,13 @@ All settings read from `Legion::Settings.dig(:fleet, ...)`:
 
 ```bash
 bundle install
-bundle exec rspec      # 57 examples, 0 failures
-bundle exec rubocop    # 0 offenses
+mkdir -p tmp
+bundle exec rspec --format json --out tmp/rspec_results.json --format progress --out tmp/rspec_progress.txt
+bundle exec rubocop -A
 ```
+
+SQLite compiles from source for Ruby 4.1 preview development environments so its
+native extension matches the preview ABI. Stable Ruby uses normal platform resolution.
 
 ## License
 

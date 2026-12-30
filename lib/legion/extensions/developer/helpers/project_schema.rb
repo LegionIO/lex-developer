@@ -154,7 +154,7 @@ module Legion
 
           def path(value:, **)
             identifier(value: value)
-            reject! if value.include?('\\') || value.start_with?('/') || value.split('/', -1).any? { |part| ['', '.', '..'].include?(part) }
+            reject! if value.include?('\\') || value.start_with?('/') || value.split('/', -1).intersect?(['', '.', '..'])
             value
           end
 

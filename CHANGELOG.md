@@ -10,6 +10,7 @@
 ### Fixed
 - Preserve the planner's shared context cache keys with native helpers, retain context in implementation and feedback prompts, and extract typed LLM responses.
 - Keep runner logging and malformed-context handling visible while splitting implementation work into focused private methods.
+- Build the SQLite test extension from source on Ruby 4.1 previews to match the preview ABI.
 
 ## [0.1.1] - 2026-04-22
 
