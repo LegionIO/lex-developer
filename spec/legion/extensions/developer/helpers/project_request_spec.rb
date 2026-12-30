@@ -245,6 +245,45 @@ scope_ref: 'scope-1' })
     expect(described_class.resolve_request(project_ref: 'project-1', request_ref: 'request-1', task_context: forged)).to include(reason: :effect_conflict)
   end
 
+  [['identical', 2, true], ['contradictory', 3, false]].each do |label, output, accepted|
+    it "#{accepted ? 'recovers' : 'rejects'} the #{label} winner after losing an effect compare-and-swap" do
+      saved = save_request
+      _, input_digest = prepare_assignment(saved: saved)
+      intent = effect_payload(saved: saved, input_digest: input_digest)
+      admitted = transition(payload: intent)
+      started = intent.merge(effect: intent[:effect].merge(identity: 'execution-9'))
+      submitted = transition(payload: started, from: :admitted, state: :submitted, previous: admitted)
+      actual = started.merge(observed_result: { status: 'completed', output: 2 })
+      winner = actual.merge(observed_result: actual[:observed_result].merge(output: output))
+      encoded = schema.bytes(value: winner)
+      digest = schema.digest(bytes: encoded)
+      key = { tenant_id: 'tenant-a', scope_ref: 'scope-1', operation_id: 'observe-1' }
+      inserted = false
+      model = Legion::Data::Model::Developer::DeveloperEffect
+
+      # Inject competing evidence at the conditional-write boundary.
+      # The original conditional SQL still executes against the real test Data store.
+      allow(model).to receive(:where).and_wrap_original do |original, filters|
+        if !inserted && filters[:generation] == submitted[:generation]
+          inserted = true
+          original.call(key).update(state: 'completed', generation: submitted[:generation] + 1,
+                                    payload_bytes: Sequel.blob(encoded), payload_digest: digest,
+                                    evidence_bytes: Sequel.blob(encoded), evidence_digest: digest)
+        end
+        original.call(filters)
+      end
+
+      result = transition(payload: actual, from: :submitted, state: :completed, previous: submitted)
+      expect(inserted).to be true
+      if accepted
+        expect(result).to include(success: true, state: :completed, generation: submitted[:generation] + 1,
+                                  receipt: { reference: 'effect-8', digest: digest, payload: actual })
+      else
+        expect(result).to include(success: false, reason: :effect_conflict)
+      end
+    end
+  end
+
   it 'validates declared source bytes, finite strategy and edits while retaining explicit dependency changes' do
     bytes = "original\n"
     digest = schema.digest(bytes: bytes)

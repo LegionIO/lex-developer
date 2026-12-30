@@ -101,12 +101,22 @@ module Legion
                 compare_transition(record: result, values: values, expected_state: expected_state,
                                    expected_generation: expected_generation, expected_receipt_digest: expected_receipt_digest)
                 updates = values.merge(generation: result[:generation] + 1)
-                unless where(key.merge(generation: result[:generation], payload_digest: result[:payload_digest], state: expected_state)).update(updates) == 1
-                  reject!(reason: :effect_conflict)
+                changed = where(key.merge(generation: result[:generation], payload_digest: result[:payload_digest], state: expected_state)).update(updates)
+                unless changed == 1
+                  result = where(key).first
+                  reject!(reason: :effect_conflict) unless identical_transition?(record: result, values: values)
+                  next
                 end
                 result = where(key).first
               end
               result
+            end
+
+            def identical_transition?(record:, values:)
+              return false unless record
+
+              record[:request_id] == values[:request_id] && record[:state] == values[:state] &&
+                record[:identity_bytes].to_s.b == values[:identity_bytes].to_s.b && record[:payload_bytes].to_s.b == values[:payload_bytes].to_s.b
             end
           end
 
