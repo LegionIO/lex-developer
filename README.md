@@ -23,6 +23,8 @@ gem 'lex-developer'
 Version 0.1.2 adds synchronous request, material and external-effect records. These
 operations store ordinary project data; they do not generate code, execute a process,
 publish work or schedule a successor. The existing work-item runners remain available.
+Version 0.1.3 also recovers the identical stored effect winner after a lost conditional
+update, preserving its original receipt and generation.
 
 Native extension Data discovery applies migration 001 and loads the named
 `Legion::Data::Model::Developer::{DeveloperRequest,DeveloperMaterial,DeveloperEffect}` models. Keep its additive
