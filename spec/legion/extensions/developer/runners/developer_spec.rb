@@ -45,6 +45,33 @@ RSpec.describe Legion::Extensions::Developer::Runners::Developer do
   end
 
   describe '#implement' do
+    it 'reads the planner shared cache key and preserves context through feedback and typed response extraction' do
+      reference = "fleet:context:#{work_item[:work_item_id]}"
+      Legion::Cache.set(reference, Legion::JSON.dump({ docs: 'ordinary project input', file_tree: ['lib/example.rb'] }))
+      item = work_item.merge(pipeline: work_item[:pipeline].merge(context_ref: reference))
+      prompts = []
+      allow(Legion::LLM::Prompt).to receive(:dispatch).and_wrap_original do |original, prompt, **options|
+        prompts << prompt
+        original.call(prompt, **options)
+      end
+
+      result = runner.implement(work_item: item)
+      retry_item = result[:work_item].merge(pipeline: result[:work_item][:pipeline].merge(attempt: 1))
+      expect(runner.implement(work_item: retry_item)[:success]).to be true
+      expect(prompts.size).to eq(2)
+      expect(prompts).to all(include('ordinary project input', 'lib/example.rb'))
+      expect(prompts.last).to include('Review Feedback')
+      expect(result[:changes].map { |change| change[:path] }).to include('lib/sandbox.rb')
+    end
+
+    it 'reports malformed cached context with the native exception helper' do
+      Legion::Cache.set('fleet:context:invalid', '{')
+      item = work_item.merge(pipeline: work_item[:pipeline].merge(context_ref: 'fleet:context:invalid'))
+      expect(runner).to receive(:handle_exception).with(instance_of(Legion::JSON::ParseError), level: :warn,
+                                                      operation: :load_context, work_item_id: work_item[:work_item_id])
+      expect(runner.implement(work_item: item)[:success]).to be true
+    end
+
     it 'returns success' do
       result = runner.implement(work_item: work_item)
       expect(result[:success]).to be true

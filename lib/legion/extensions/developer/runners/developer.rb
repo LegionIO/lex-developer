@@ -8,6 +8,7 @@ module Legion
       module Runners
         module Developer
           include Legion::Extensions::Helpers::Lex if defined?(Legion::Extensions::Helpers::Lex)
+          include Legion::Logging::Helper
           extend self
 
           def implement(results: nil, work_item: nil, args: nil, **)
@@ -15,9 +16,12 @@ module Legion
             work_item ||= results&.dig(:work_item) || args&.dig(:work_item)
             raise ArgumentError, "work_item is nil in #{__method__}" if work_item.nil?
 
+            attempt = work_item[:pipeline][:attempt].to_i
+            log.info "[fleet:developer] action=implement_start work_item_id=#{work_item[:work_item_id]} attempt=#{attempt}"
+
             started_at = Time.now.utc.iso8601
 
-            materialization = if work_item[:pipeline][:attempt].to_i.positive? && work_item[:pipeline][:branch_name]
+            materialization = if attempt.positive? && work_item[:pipeline][:branch_name]
                                 reuse_worktree(work_item: work_item)
                               else
                                 token = Legion::Settings.dig(:fleet, :github, :token)
@@ -28,29 +32,18 @@ module Legion
                               end
 
             unless materialization[:success]
+              log.error "[fleet:developer] action=materialization_failed work_item_id=#{work_item[:work_item_id]} " \
+                        "reason=#{materialization[:reason]}"
               return { success: false, error: :materialization_failed,
                        message: materialization[:reason].to_s }
             end
 
-            prompt = Helpers::PromptBuilder.build_implementation_prompt(work_item: work_item)
-            llm_response = call_llm(work_item: work_item, prompt: prompt)
+            log.info "[fleet:developer] action=materialized work_item_id=#{work_item[:work_item_id]} " \
+                     "branch=#{materialization[:branch]}"
 
-            changes = Helpers::ChangeParser.parse(content: llm_response[:content])
+            changes = generate_changes(work_item: work_item, attempt: attempt)
             file_paths = Helpers::ChangeParser.file_paths_only(changes: changes)
-
-            worktree_path = materialization[:worktree_path] || materialization[:repo_path]
-            write_changes(changes: changes, worktree_path: worktree_path)
-
-            Exec::Runners::Git.add(path: worktree_path, files: file_paths)
-            Exec::Runners::Git.commit(path: worktree_path, message: "fleet: #{work_item[:title]}")
-            Exec::Runners::Git.push(path: worktree_path, branch: materialization[:branch])
-
-            pr_result = if work_item.dig(:pipeline, :pr_number)
-                          { number: work_item.dig(:pipeline, :pr_number) }
-                        else
-                          create_pull_request(work_item: work_item, branch: materialization[:branch],
-                                              file_paths: file_paths)
-                        end
+            pr_result = apply_implementation(work_item: work_item, materialization: materialization, changes: changes, file_paths: file_paths)
 
             work_item = work_item.merge(
               pipeline: work_item[:pipeline].merge(
@@ -62,6 +55,7 @@ module Legion
               )
             )
 
+            log.info "[fleet:developer] action=implement_complete work_item_id=#{work_item[:work_item_id]} stage=implemented"
             { success: true, work_item: work_item, changes: changes }
           end
 
@@ -73,7 +67,12 @@ module Legion
             max = work_item.dig(:config, :implementation, :max_iterations) ||
                   Legion::Settings.dig(:fleet, :implementation, :max_iterations) || 5
 
-            if work_item[:pipeline][:attempt] >= max - 1
+            current_attempt = work_item[:pipeline][:attempt] || 0
+            escalating = current_attempt >= max - 1
+            log.info "[fleet:developer] action=incorporate_feedback_start work_item_id=#{work_item[:work_item_id]} " \
+                     "attempt=#{current_attempt} escalating=#{escalating}"
+
+            if escalating
               return {
                 success:   true,
                 work_item: work_item.merge(pipeline: work_item[:pipeline].merge(stage: 'escalated')),
@@ -90,7 +89,7 @@ module Legion
               feedback_history = Helpers::FeedbackSummarizer.summarize(feedback_history: feedback_history)
             end
 
-            new_attempt = (work_item.dig(:pipeline, :attempt) || 0) + 1
+            new_attempt = current_attempt + 1
 
             work_item = work_item.merge(
               pipeline: work_item[:pipeline].merge(
@@ -99,10 +98,44 @@ module Legion
               )
             )
 
+            log.info "[fleet:developer] action=incorporate_feedback_complete work_item_id=#{work_item[:work_item_id]} " \
+                     "new_attempt=#{new_attempt}"
             implement(work_item: work_item)
           end
 
           private
+
+          def generate_changes(work_item:, attempt:, **)
+            context = load_context(work_item: work_item)
+            prompt = if attempt.positive?
+                       Legion::Extensions::Developer::Helpers::PromptBuilder.build_feedback_prompt(work_item: work_item, context: context)
+                     else
+                       Legion::Extensions::Developer::Helpers::PromptBuilder.build_implementation_prompt(work_item: work_item, context: context)
+                     end
+            log.info "[fleet:developer] action=llm_call_start work_item_id=#{work_item[:work_item_id]}"
+            response = call_llm(work_item: work_item, prompt: prompt)
+            changes = Legion::Extensions::Developer::Helpers::ChangeParser.parse(content: response[:content])
+            log.info "[fleet:developer] action=changes_parsed work_item_id=#{work_item[:work_item_id]} file_count=#{changes.size}"
+            changes
+          end
+
+          def apply_implementation(work_item:, materialization:, changes:, file_paths:, **)
+            worktree_path = materialization[:worktree_path] || materialization[:repo_path]
+            write_changes(changes: changes, worktree_path: worktree_path)
+            Exec::Runners::Git.add(path: worktree_path, files: file_paths)
+            Exec::Runners::Git.commit(path: worktree_path, message: "fleet: #{work_item[:title]}")
+            Exec::Runners::Git.push(path: worktree_path, branch: materialization[:branch])
+            pr_result = if work_item.dig(:pipeline, :pr_number)
+                          { number: work_item.dig(:pipeline, :pr_number) }
+                        else
+                          create_pull_request(work_item: work_item, branch: materialization[:branch], file_paths: file_paths)
+                        end
+            log.info "[fleet:developer] action=pr_ready work_item_id=#{work_item[:work_item_id]} pr_number=#{pr_result&.dig(:number)}"
+            pr_result
+          end
+
+          # Planner's existing context and worktree keys are shared fleet keys.
+          def cache_namespace = ''
 
           def reuse_worktree(work_item:)
             worktree_base = Legion::Settings.dig(:fleet, :workspace, :worktree_base) ||
@@ -145,7 +178,7 @@ module Legion
             scaled_budget = Helpers::PromptBuilder.thinking_budget(attempt: attempt)
             exclude = build_model_exclusions(work_item)
 
-            Legion::LLM::Prompt.dispatch(
+            response = Legion::LLM::Prompt.dispatch(
               prompt,
               tools:    [],
               exclude:  exclude,
@@ -157,6 +190,9 @@ module Legion
               escalate: true,
               thinking: { budget_tokens: scaled_budget }
             )
+
+            { content: response.message[:content], model: response.routing[:model],
+              provider: response.routing[:provider] }
           end
 
           def build_model_exclusions(work_item)
@@ -213,6 +249,19 @@ module Legion
             else
               'unknown'
             end
+          end
+
+          def load_context(work_item:)
+            context_ref = work_item.dig(:pipeline, :context_ref)
+            return nil unless context_ref
+
+            raw = cache_get(context_ref)
+            return nil unless raw
+
+            json_load(raw)
+          rescue Legion::JSON::ParseError => e
+            handle_exception(e, level: :warn, operation: :load_context, work_item_id: work_item[:work_item_id])
+            nil
           end
         end
       end

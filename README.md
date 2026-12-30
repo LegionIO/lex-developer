@@ -18,6 +18,89 @@ Add to your Gemfile or gemspec:
 gem 'lex-developer'
 ```
 
+## Durable project records
+
+Version 0.1.2 adds synchronous request, material and external-effect records. These
+operations store ordinary project data; they do not generate code, execute a process,
+publish work or schedule a successor. The existing work-item runners remain available.
+Version 0.1.3 also recovers the identical stored effect winner after a lost conditional
+update, preserving its original receipt and generation.
+
+Native extension Data discovery applies migration 001 and loads the named
+`Legion::Data::Model::Developer::{DeveloperRequest,DeveloperMaterial,DeveloperEffect}` models. Keep its additive
+tables when reversing a package upgrade. Custody is disabled by default:
+
+```ruby
+{ custody: { enabled: false, max_material_bytes: 1_048_576, max_manifest_entries: 1024 } }
+```
+
+Configure this under `extensions.developer` through normal host settings. Enabling
+custody requires native Data. Every operation requires an unambiguous existing
+`tenant_id` in native task context. Business request data cannot replace it. Missing
+scope returns `tenant_scope_unavailable`; missing or disabled storage returns
+`custody_unavailable`. Storage exceptions use native exception handling.
+
+`Legion::Extensions::Developer::Helpers::ProjectRequest` exposes these keyword APIs:
+
+| Operation | Purpose |
+|---|---|
+| `record_request` | Atomically commit immutable schema-1 request bytes and `initial_materials`. |
+| `resolve_request` | Read an exact bound revision; an unbound read with multiple revisions refuses as ambiguous. |
+| `resolve_assignment` | Verify the declared action, immutable input, native function and predecessor evidence. |
+| `read_material` | Read declared typed material and verify its exact length and digest. |
+| `effect` | Read effect evidence; a successful missing-row read alone means `absent`. |
+| `commit_effect` | Compare and commit an external-effect transition. |
+| `commit_material` | Commit one declared output slot, replaying identical bytes. |
+
+A request contains `schema: 1`, `project_ref`, `request_ref`, positive
+`request_revision`, `scope_ref`, `request_kind` (`construct`, `consume` or
+`consequence`), a `materials` Array and an `operations` Hash keyed by operation ID.
+Construct requests also require immutable `construction_policy` (`artifact_only`
+or `independently_assessed`). Each operation declares `action`, registered
+`destination: { function_id: ... }`, `input_ref`, `effect_receipt_ref`, optional
+`materials` reference dependencies, and `outputs`. Each output declares `reference`,
+typed `role`, positive `max_bytes` and `expected_absence: true`.
+
+Material descriptors are `{ reference:, role:, byte_length:, sha256: }`.
+Pass matching `{ reference:, role:, bytes: }` entries in `initial_materials:` to
+`record_request(project_ref:, request_ref:, revision:, request:, expected_revision:,
+task_context: nil, initial_materials: [], **)`. Initial revision 1 expects `nil`;
+each successor revision expects its immediate predecessor. The result includes
+the exact `request_revision`, `request_digest`, `scope_ref`, and native Request-row
+`invocation_ref`/`invocation_digest`. Reopen that row with
+`Legion::Data::Model::Developer::DeveloperRequest.reopen(invocation_ref:, invocation_digest:,
+task_context:)`. Native task admission is a separate later integration.
+
+Optional source manifests declare schema, positive revision, ordered entries
+`{ path:, role:, mode:, byte_length:, sha256:, material_ref: }`, dependency
+`{ name:, revision: }` entries and a calling convention `{ entry_path:, function: }`.
+Only normalized relative unique paths and regular-file modes `100644`/`100755`
+are accepted. Source commitments must match initial material. `permitted_edits`
+declares create/replace/remove/body/statement/unchanged edits with observed absence
+for create or the exact prior digest for existing files. Optional `strategy`
+declares finite nonnegative `max_model_requests`, `max_tool_calls`, `max_revisions`
+and actual `prior_requests: [{ reference:, digest: }]`.
+
+Effect evidence is separate from native task status. First persist `admitted`
+intent with `expected_state: :absent`. Follow-up writes supply the prior
+`expected_generation:` and `expected_receipt_digest:` from the returned
+`generation` and `transition_digest`. Supported evidence states are `admitted`,
+`submitted`, `uncertain`, `completed` and `refused`. Unknown external identity
+remains `nil` in intent, with `receipt: nil`; time does not permit a new attempt.
+Once actual identity exists, the receipt has exactly `{ reference:, digest:,
+payload: }`. Completed evidence and terminal refusal are immutable. Exact replay
+returns the original evidence; contradictory input or result returns
+`effect_conflict`.
+
+Schema-1 receipt payloads contain exactly `schema`, `action`, `destination`,
+`request`, `input`, `effect` and `observed_result`. Canonical keys sort recursively
+by UTF-8 bytes and use the native Legion JSON adapter. Integers, exact Strings,
+Arrays, booleans and null are accepted; duplicate normalized keys, floating-point
+values and runtime objects are rejected. Store arbitrary observed output as exact
+material bytes and reference its digest in the bounded receipt. Receipt bytes
+exclude their own reference/digest and outgoing handoff fields. Commit evidence
+before a successor assignment; after interruption, reuse both commitments.
+
 ## Runners
 
 ### `Runners::Developer`
@@ -244,9 +327,13 @@ All settings read from `Legion::Settings.dig(:fleet, ...)`:
 
 ```bash
 bundle install
-bundle exec rspec      # 57 examples, 0 failures
-bundle exec rubocop    # 0 offenses
+mkdir -p tmp
+bundle exec rspec --format json --out tmp/rspec_results.json --format progress --out tmp/rspec_progress.txt
+bundle exec rubocop -A
 ```
+
+SQLite compiles from source for Ruby 4.1 preview development environments so its
+native extension matches the preview ABI. Stable Ruby uses normal platform resolution.
 
 ## License
 
