@@ -47,6 +47,41 @@ RSpec.describe Legion::Extensions::Developer::Runners::Developer do
   end
 
   describe '#implement' do
+    [['https://github.com/example/ruby.git', 'git@github.com:example/ruby.git'],
+     ['git@github.com:example/ruby.git', 'https://github.com/example/ruby.git']].each do |source, destination|
+      it "preserves the configured public transport from #{source.split(':').first} to #{destination.split(':').first}" do
+        remote = Legion::Extensions::Exec::Runners::Shell.execute(command: Shellwords.join(['git', 'remote', 'set-url', 'review', destination]), cwd: project)
+        expect(remote[:success]).to be(true)
+        result = runner.implement(work_item: work_item.merge(repo_url: source))
+        expect(result[:success]).to be(true)
+        expect(Legion::Extensions::Exec::Runners::Git).to have_received(:push).with(path: project, remote: 'review', branch: fixture_branch).once
+      end
+    end
+
+    it 'holds two matching registered remotes rather than selecting a destination by name' do
+      remote = Legion::Extensions::Exec::Runners::Shell.execute(command: Shellwords.join(['git', 'remote', 'add', 'duplicate', fixture_url]), cwd: project)
+      expect(remote[:success]).to be(true)
+      result = runner.implement(work_item: work_item)
+      expect(result).to include(success: false, reason: :remote_ambiguous)
+      expect(Legion::LLM::Prompt).not_to have_received(:dispatch)
+      expect(Legion::Extensions::Exec::Runners::Git).not_to have_received(:push)
+    end
+
+    it 'holds an unmatched API instance or payload credential before generation and provider access' do
+      urls = ['https://enterprise.example/example/ruby.git', 'https://github.com:8443/example/ruby.git',
+              'https://synthetic-token@github.com/example/ruby.git']
+      expect(Legion::Extensions::Github::Client).not_to receive(:new)
+      urls.each do |url|
+        remote = Legion::Extensions::Exec::Runners::Shell.execute(command: Shellwords.join(['git', 'remote', 'set-url', 'review', url]), cwd: project)
+        expect(remote[:success]).to be(true)
+        result = runner.implement(work_item: work_item.merge(repo_url: url))
+        expect(result).to include(success: false, error: :unsupported_github_source)
+      end
+      expect(Legion::LLM::Prompt).not_to have_received(:dispatch)
+      expect(Legion::Extensions::Exec::Runners::Git).not_to have_received(:push)
+      expect(File.read(File.join(project, 'lib/sandbox.rb'))).to eq(fixture_files['lib/sandbox.rb'])
+    end
+
     it 'returns the native PR envelope identity and a separate candidate commitment from the real owned checkout' do
       input = work_item.merge(verification_binding: project_binding)
       original = Legion::JSON.dump(input)

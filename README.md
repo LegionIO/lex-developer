@@ -122,6 +122,13 @@ Version 0.1.5 requires native Exec 0.1.26 and GitHub 0.3.19. Supply the independ
 verify the branch and repository; a cached branch label is never a filesystem path.
 Publication uses the actual matching registered push remote. Missing or ambiguous
 repository identity holds the operation before generation.
+This existing pipeline uses the native client's public GitHub endpoint. Its source
+must match that instance and normal HTTPS or Git SSH port, without credentials in
+the payload URL. Those two documented transports are equivalent only for the same
+verified public repository; the actual registered remote must be unambiguous.
+An unmatched Enterprise instance is explicitly unsupported before
+generation or provider access. Existing owner-configured native Enterprise clients
+retain their own API; this pipeline adds no client registry or endpoint selection.
 
 ```ruby
 result = Legion::Extensions::Developer::Runners::Developer.implement(
@@ -186,6 +193,9 @@ The controlled integration fixture exercises real temporary Git history, native 
 source commitments and the actual Developer-to-Validator handoff. HTTP, model output,
 outbound push and project-child execution are controlled test boundaries. It provides
 no live project, provider, publication, deployment or exactly-once delivery evidence.
+Native candidate verification also checks checkout cleanliness after project checks.
+Projects with tracked mutable test outputs can remain unassessed; this release
+preserves those files and performs no automatic cleanup over them.
 
 The thinking budget scales with attempt number: 16K tokens on attempt 0, doubling each round up to 64K.
 

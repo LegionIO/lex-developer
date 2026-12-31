@@ -179,7 +179,7 @@ module Legion
 
             expected = context[:binding]&.result(implementation_ref: current[:head])
             remote = Legion::Extensions::Exec::Helpers::CheckoutIdentity.push_remote(
-              workspace_path: context[:workspace_path], expected_head: current[:head], destinations: [context[:repository]], remote: context[:remote],
+              workspace_path: context[:workspace_path], expected_head: current[:head], destinations: context[:destinations], remote: context[:remote],
               path_case_sensitive: false
             )
             return remote.merge(verification_binding: expected) unless remote[:success]
@@ -242,12 +242,14 @@ module Legion
             end
 
             binding&.verify_material!(workspace_path: path)
+            destinations = [repository.merge(transport: 'https', port: 443, ssh_user: nil),
+                            repository.merge(transport: 'ssh', port: 22, ssh_user: 'git')]
             remote = Legion::Extensions::Exec::Helpers::CheckoutIdentity.push_remote(
-              workspace_path: path, expected_head: identity[:head], destinations: [repository], path_case_sensitive: false
+              workspace_path: path, expected_head: identity[:head], destinations: destinations, path_case_sensitive: false
             )
             return remote unless remote[:success]
 
-            identity.merge(binding: binding, repository: repository, remote: remote[:remote], base_ref: identity[:base_commit])
+            identity.merge(binding: binding, destinations: destinations, remote: remote[:remote], base_ref: identity[:base_commit])
           end
 
           def current_checkout(context:, head: nil, **)
@@ -283,8 +285,21 @@ module Legion
                    identity[:repository_path].downcase(:fold) == expected.join('/').downcase(:fold)
               return { success: false, error: :repository_identity_unavailable }
             end
+            return { success: false, error: :unsupported_github_source } unless public_github_source?(identity: identity, url: work_item[:repo_url])
 
             identity
+          end
+
+          # These existing runner calls use the native client's public endpoint.
+          # Repository payloads cannot select a credential-bearing API endpoint.
+          def public_github_source?(identity:, url:, **)
+            return false unless identity[:host] == 'github.com'
+
+            if identity[:transport] == 'https'
+              identity[:port] == 443 && !url.include?('@')
+            else
+              identity[:transport] == 'ssh' && identity[:port] == 22 && identity[:ssh_user] == 'git'
+            end
           end
 
           def materialize(work_item:, **)

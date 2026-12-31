@@ -7,6 +7,7 @@
 - Use the actual owned workspace and verified registered repository destination, with bounded native writes and readback.
 - Derive optional candidate verification bindings from pinned project material and the resulting commit while retaining independent project checks.
 - Extract pull-request identity from the native GitHub response envelope and reobserve reused PRs against the actual produced head.
+- Hold source/provider-instance mismatches before generation instead of sending a request to the default public endpoint.
 
 ## [0.1.4] - 2026-12-31
 
