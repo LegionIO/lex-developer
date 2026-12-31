@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.6] - 2026-12-31
+
+### Changed
+- Use direct named-model custody statements and truthful affected-row checks without application transactions or row locks; business helpers consume verified plain records.
+- Move implementation and shipping orchestration to their non-runner owners while preserving the fleet runner API and historical positional helpers.
+- Restore shared lint checks, native cache/JSON helpers, operational logging and keyword forwarding throughout the repository.
+- Require actual native materialization and shipping receipts; preserve optional Audit, approvals and uncertain custody without automatic repetition or cleanup.
+- Keep custody disabled when native extension settings are not yet built, and honor native Data readiness.
+- Preserve explicit consent denial and unmet notification conditions; keep the genuine pending resume payload with its approval owner.
+- Preflight shipping workspace identity through native Exec before provider effects; require its contained materialization/reuse contract.
+- Exercise custody assertions through fresh native data-owner startup without manual database or model rebinding.
+
 ## [0.1.5] - 2026-12-31
 
 ### Fixed

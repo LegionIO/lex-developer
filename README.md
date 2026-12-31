@@ -45,13 +45,21 @@ Configure this under `extensions.developer` through normal host settings. Enabli
 custody requires native Data. Every operation requires an unambiguous existing
 `tenant_id` in native task context. Business request data cannot replace it. Missing
 scope returns `tenant_scope_unavailable`; missing or disabled storage returns
-`custody_unavailable`. Storage exceptions use native exception handling.
+`custody_unavailable`. Storage exceptions use native exception handling. Version 0.1.6 keeps scoped selection and conditional writes
+inside those existing named models; business
+helpers receive verified ordinary records and never receive a database or dataset.
+Migration001 and the published model APIs remain intact. Application transactions,
+explicit row locks and contention management are absent. Each write commits independently:
+if a later material conflicts or storage fails, earlier committed request/material
+identities remain. A successful request lookup does not prove all declared materials
+are present; each material read verifies its own exact identity and bytes. Errors do
+not imply rollback of earlier writes.
 
 `Legion::Extensions::Developer::Helpers::ProjectRequest` exposes these keyword APIs:
 
 | Operation | Purpose |
 |---|---|
-| `record_request` | Atomically commit immutable schema-1 request bytes and `initial_materials`. |
+| `record_request` | Commit immutable schema-1 request bytes and each initial material through named-model writes. |
 | `resolve_request` | Read an exact bound revision; an unbound read with multiple revisions refuses as ambiguous. |
 | `resolve_assignment` | Verify the declared action, immutable input, native function and predecessor evidence. |
 | `read_material` | Read declared typed material and verify its exact length and digest. |
@@ -116,7 +124,11 @@ before a successor assignment; after interruption, reuse both commitments.
 
 Materializes the target repo into a worktree, generates code via LLM, applies file changes, commits, pushes, and opens a draft PR.
 
-Version 0.1.5 requires native Exec 0.1.26 and GitHub 0.3.19. Supply the independent
+Version 0.1.5 requires native Exec 0.1.26 and GitHub 0.3.19. Version 0.1.6
+requires Exec 0.1.27 for native task-ID containment before materialization, reuse
+or shipping effects, and Data 1.6.6 for native readiness. Invalid workspace IDs
+raise the native ArgumentError before model/provider access; legitimate integer,
+UUID and single-component identifiers retain the existing API. Supply the independent
 `repo_url` consistently with `repo.owner` and `repo.name`. An existing
 `pipeline.branch_name` reuses its configured workspace. Native checkout observations
 verify the branch and repository; a cached branch label is never a filesystem path.
@@ -245,12 +257,21 @@ result[:work_item][:pipeline][:stage]        # => 'escalated'
 
 #### `finalize(work_item:, **)`
 
-Finalizes a validated work item: checks consent, marks the draft PR ready for review, adds labels, posts a summary comment, removes the worktree, clears Redis refs, and writes an audit record.
+Finalizes a validated work item: checks consent, marks the draft PR ready for review,
+adds labels and posts a summary through the actual native GitHub client. It verifies
+the native responses before cleanup. A selected synchronous Audit owner must return
+its committed audit result; Audit remains optional when it is not loaded. Worktree
+and shared fleet cache cleanup follow successful publication and selected audit.
+Unknown publication, approval, audit or cleanup returns a held result; a
+`shipping_uncertain` work item requires reconciliation before resubmission. The
+existing public-GitHub source/client matching rule also applies here.
 
 ```ruby
 result = Legion::Extensions::Developer::Runners::Ship.finalize(
   work_item: {
     work_item_id: 'uuid-001',
+    repo_url:     'https://github.com/LegionIO/lex-exec.git',
+    repo:         { owner: 'LegionIO', name: 'lex-exec' },
     source_ref:   'LegionIO/lex-exec#42',
     config: {
       escalation: { consent_domain: 'fleet.shipping' }
@@ -269,7 +290,19 @@ result[:success]                        # => true
 result[:work_item][:pipeline][:stage]   # => 'shipped'
 ```
 
-If the consent domain requires human approval, `finalize` suspends itself and submits to the approval queue:
+If the optional native Consent owner returns consult/human_only with no permission,
+`finalize` submits only to the genuine pending approval owner. The returned pending
+work item carries no resume marker; the supported resume payload stays with that
+owner until approval. Explicit denial and malformed replies hold with no provider
+or cleanup effects. `act_notify` remains `consent_notification_required`: the native
+Consent SDK provides no synchronous notification acknowledgement for this Ship path,
+so it is never treated as autonomy.
+
+The configured consent domain String is passed unchanged (default `fleet.shipping`);
+the optional native owner's unknown-domain default remains consult. If that optional
+owner is absent, the historical autonomous local convention remains available.
+
+Pending approval is reported as:
 
 ```ruby
 result[:awaiting_approval]   # => true
@@ -318,7 +351,13 @@ Legion::Extensions::Developer::Helpers::PromptBuilder.thinking_budget(attempt: 2
 
 ### `Helpers::RepoMaterializer`
 
-Generates deterministic branch names and stores them in Redis under `fleet:worktree:<work_item_id>`. In production, delegates repo clone/fetch to `lex-exec`'s `RepoMaterializer`.
+Generates deterministic branch names. `materialize` retains the historical scalar
+arguments and additionally requires the actual native `work_item:` with matching
+repository and task identity, plus an optional existing `credential_provider:`.
+It delegates to native Exec materialization and caches the returned branch only
+after a successful workspace receipt. Missing context returns
+`materialization_context_required`; no path-only success is fabricated. The ordinary
+implementation runner already uses native Exec directly.
 
 ```ruby
 Legion::Extensions::Developer::Helpers::RepoMaterializer.branch_name(
@@ -377,7 +416,7 @@ All settings read from `Legion::Settings.dig(:fleet, ...)`:
 
 | Key | Default | Description |
 |---|---|---|
-| `:fleet, :github, :token` | — | GitHub token for PR creation |
+| `:fleet, :github, :token` | — | Existing callable clone credential provider; API credentials remain native GitHub-owned |
 | `:fleet, :implementation, :max_iterations` | `5` | Max LLM attempts before escalation |
 | `:fleet, :feedback, :summarize_after` | `2` | Rounds before AALP summarization kicks in |
 | `:fleet, :llm, :thinking_budget_base_tokens` | `16_000` | Base thinking budget |
@@ -387,6 +426,15 @@ All settings read from `Legion::Settings.dig(:fleet, ...)`:
 ---
 
 ## Development
+
+Implementation and shipping orchestration live in their non-runner helper owners.
+The remotely discovered runner operations and existing transport bindings are
+unchanged. Full-suite custody scenarios and the two-process reopen fixture use
+native data-only startup in owned temporary stores, with explicit test overlays.
+They preserve tenant, binary material, revision, terminal and lost-CAS evidence;
+they do not establish the ordinary daemon's deployed store identity. Shipping
+fixtures control HTTP and selected optional-owner boundaries without live effects.
+
 
 ```bash
 bundle install

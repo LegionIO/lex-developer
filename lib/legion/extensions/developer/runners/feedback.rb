@@ -5,11 +5,11 @@ module Legion
     module Developer
       module Runners
         module Feedback
-          include Legion::Extensions::Helpers::Lex if defined?(Legion::Extensions::Helpers::Lex)
+          include Legion::Extensions::Helpers::Lex
           extend self
 
           def incorporate_feedback(**)
-            Developer.incorporate_feedback(**)
+            Legion::Extensions::Developer::Runners::Developer.incorporate_feedback(**)
           end
         end
       end

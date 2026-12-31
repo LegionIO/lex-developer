@@ -27,22 +27,30 @@ RSpec.describe Legion::Extensions::Developer::Helpers::RepoMaterializer do
   end
 
   describe '.materialize' do
-    it 'returns success with repo_path and branch' do
-      result = described_class.materialize(
-        owner: 'LegionIO', name: 'lex-exec', default_branch: 'main',
-        source_ref: 'LegionIO/lex-exec#42', work_item_id: 'uuid-001'
-      )
-      expect(result[:success]).to be true
-      expect(result).to have_key(:repo_path)
-      expect(result).to have_key(:branch)
+    it 'preserves legacy arguments and holds missing actual native custody before any effect' do
+      expect(Legion::Extensions::Exec::Helpers::RepoMaterializer).not_to receive(:materialize)
+      result = described_class.materialize(owner: 'LegionIO', name: 'lex-exec', default_branch: 'main',
+                                           source_ref: 'LegionIO/lex-exec#42', work_item_id: 'uuid-001', extra_context: true)
+      expect(result).to eq(success: false, reason: :materialization_context_required)
+      expect(Legion::Cache.get('fleet:worktree:uuid-001')).to be_nil
     end
 
-    it 'caches the branch name under the fleet:worktree: key' do
-      described_class.materialize(
-        owner: 'LegionIO', name: 'lex-exec', default_branch: 'main',
-        source_ref: 'LegionIO/lex-exec#42', work_item_id: 'uuid-mat-001'
-      )
-      expect(Legion::Cache.get('fleet:worktree:uuid-mat-001')).not_to be_nil
+    it 'preserves the native failure without fabricating a workspace or branch-cache entry' do
+      item = { work_item_id: 'uuid-001', repo_url: 'https://github.com/LegionIO/lex-exec.git', repo: { owner: 'LegionIO', name: 'lex-exec' } }
+      failure = { success: false, reason: :invalid_repo_path }
+      allow(Legion::Extensions::Exec::Helpers::RepoMaterializer).to receive(:materialize).and_return(failure)
+      result = described_class.materialize(owner: 'LegionIO', name: 'lex-exec', default_branch: 'main', source_ref: 'LegionIO/lex-exec#42',
+                                           work_item_id: 'uuid-001', work_item: item)
+      expect(result).to eq(failure)
+      expect(Legion::Cache.get('fleet:worktree:uuid-001')).to be_nil
+    end
+    it 'rejects a malformed native positive without storing fabricated metadata' do
+      item = { work_item_id: 'uuid-001', repo_url: 'https://github.com/LegionIO/lex-exec.git', repo: { owner: 'LegionIO', name: 'lex-exec' } }
+      allow(Legion::Extensions::Exec::Helpers::RepoMaterializer).to receive(:materialize).and_return(success: true)
+      result = described_class.materialize(owner: 'LegionIO', name: 'lex-exec', default_branch: 'main', source_ref: 'LegionIO/lex-exec#42',
+                                           work_item_id: 'uuid-001', work_item: item)
+      expect(result).to eq(success: false, reason: :materialization_unverified)
+      expect(Legion::Cache.get('fleet:worktree:uuid-001')).to be_nil
     end
   end
 end

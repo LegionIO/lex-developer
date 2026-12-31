@@ -88,9 +88,7 @@ module Legion
             @candidate.merge(implementation_ref: implementation_ref)
           end
 
-          private
-
-          def validate!(binding:)
+          def validate!(binding:, **)
             unless binding.is_a?(Hash) && binding.keys.sort == Legion::Extensions::Developer::Helpers::VerificationBinding::FIELDS.sort &&
                    (binding.keys - %i[manifest check_contract]).all? { |key| binding[key].is_a?(String) && !binding[key].empty? }
               raise Legion::Extensions::Developer::Helpers::VerificationBinding::Invalid, 'invalid_binding'
@@ -104,7 +102,7 @@ module Legion
             end
           end
 
-          def validate_contract!(binding:)
+          def validate_contract!(binding:, **)
             bytes = binding[:check_contract]
             unless bytes.is_a?(String) && Digest::SHA256.hexdigest(bytes) == binding[:check_contract_digest]
               raise Legion::Extensions::Developer::Helpers::VerificationBinding::Invalid, 'invalid_check_contract'
@@ -123,7 +121,7 @@ module Legion
             raise Legion::Extensions::Developer::Helpers::VerificationBinding::Invalid, 'invalid_check_contract'
           end
 
-          def replace_entry!(document:, change:)
+          def replace_entry!(document:, change:, **)
             unless change[:path].is_a?(String) && change[:content].is_a?(String)
               raise Legion::Extensions::Developer::Helpers::VerificationBinding::Invalid, 'invalid_changes'
             end

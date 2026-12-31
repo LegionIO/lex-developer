@@ -9,11 +9,5 @@ AllCops:
   Exclude:
     - '.ci-dependencies/**/*'
 
-Legion/Extension/RunnerReturnHash:
-  Enabled: false
-
-Legion/HelperMigration/LoggingGuard:
-  Enabled: false
-
 Style/ModuleFunction:
   EnforcedStyle: extend_self

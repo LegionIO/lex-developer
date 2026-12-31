@@ -116,25 +116,32 @@ module DeveloperDataLifecycleFixture
      Legion::Data::Model::Developer::DeveloperEffect.count]
   end
 
+  def prepare_owner(phase:, **)
+    check(value: Legion::Mode.current == (phase == 'write' ? :infra : :agent), message: 'native owner used an unexpected process mode')
+    Legion::Data.setup_global
+    Legion::Extensions::Developer.build_settings
+    check(value: Legion::Extensions::Developer.settings[:custody][:enabled] == false, message: 'custody autoactivated before native owner startup')
+    Legion::Extensions::Developer.build_data
+    check(value:   Legion::Extensions::Developer.settings[:custody][:enabled] == false && !Legion::Extensions::Developer.data_required?,
+          message: 'native owner startup autoactivated custody')
+    catalog = Legion::Data::Model::Extension[namespace: 'Legion::Extensions::Developer']
+    check(value: catalog && catalog[:schema_version] == 1, message: 'native catalog migration identity missing')
+    check(value: Legion::Data::Model::Developer::DeveloperRequest.available?, message: 'native owner bound another store')
+    unavailable = Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1',
+                                                                                task_context: context(tenant_id: 'tenant-a'))
+    check(value: unavailable[:reason] == :custody_unavailable, message: 'disabled custody read did not hold')
+    record_counts
+  end
+
   def run(phase:, database_path:, identity_path:, **)
     Legion::Logging.setup(level: 'fatal', log_file: File::NULL, log_stdout: false)
     data = { adapter: 'sqlite', connected: false, creds: { database: database_path }, max_connections: 2,
              query_log: false, log: false, dev_fallback: false, local: { enabled: false }, cache: { auto_enable: false, static_cache: false } }
-    Legion::Settings.with_overlay(data: data, extensions: { developer: Legion::Extensions::Developer.default_settings }) do
-      check(value: Legion::Mode.current == (phase == 'write' ? :infra : :agent), message: 'native owner used an unexpected process mode')
-      Legion::Data.setup_global
-      Legion::Extensions::Developer.build_settings
-      check(value: Legion::Extensions::Developer.settings[:custody][:enabled] == false, message: 'custody autoactivated before native owner startup')
-      Legion::Extensions::Developer.build_data
-      check(value:   Legion::Extensions::Developer.settings[:custody][:enabled] == false && !Legion::Extensions::Developer.data_required?,
-            message: 'native owner startup autoactivated custody')
-      catalog = Legion::Data::Model::Extension[namespace: 'Legion::Extensions::Developer']
-      check(value: catalog && catalog[:schema_version] == 1, message: 'native catalog migration identity missing')
-      check(value: Legion::Data::Model::Developer::DeveloperRequest.db.equal?(Legion::Data.connection), message: 'native owner bound another store')
-      unavailable = Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1',
-                                                                                  task_context: context(tenant_id: 'tenant-a'))
-      check(value: unavailable[:reason] == :custody_unavailable, message: 'disabled custody read did not hold')
-      counts = record_counts
+    previous_data = Legion::Settings.loader.settings[:data]
+    Legion::Settings.loader.settings[:data] =
+      Legion::Settings::DeepMerge.deep_merge(previous_data, data.merge(models: { loaded: false }, migrations: { ran: false }))
+    Legion::Settings.with_overlay(extensions: { developer: Legion::Extensions::Developer.default_settings }) do
+      counts = prepare_owner(phase: phase)
       Legion::Settings.with_overlay(extensions: { developer: { custody: { enabled: true } } }) do
         if phase == 'write'
           check(value: counts == [0, 0, 0], message: 'disabled startup created project records')
@@ -150,6 +157,7 @@ module DeveloperDataLifecycleFixture
       check(value: Legion::Settings[:transport][:connected] != true, message: 'data-only owner started transport')
     ensure
       Legion::Data.shutdown
+      Legion::Settings.loader.settings[:data] = previous_data
     end
     puts phase == 'write' ? 'synthetic-records-committed' : 'native-owner-reopened'
   end

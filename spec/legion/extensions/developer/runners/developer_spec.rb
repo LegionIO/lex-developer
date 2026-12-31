@@ -47,6 +47,20 @@ RSpec.describe Legion::Extensions::Developer::Runners::Developer do
   end
 
   describe '#implement' do
+    [true, false].each do |reuse|
+      it "rejects an escaping native task identity before #{reuse ? 'reuse' : 'materialization'} effects" do
+        pipeline = work_item[:pipeline].merge(branch_name: reuse ? fixture_branch : nil)
+        item = work_item.merge(task_id: '../outside', pipeline: pipeline)
+        expect(Legion::Extensions::Exec::Runners::Git).not_to receive(:clone)
+        expect do
+          runner.implement(work_item: item)
+        end.to raise_error(ArgumentError, 'workspace identifier must be one normalized relative path component')
+        expect(Legion::LLM::Prompt).not_to have_received(:dispatch)
+        expect(Legion::Extensions::Exec::Runners::Git).not_to have_received(:push)
+        expect(File.read(File.join(project, 'lib/sandbox.rb'))).to eq(fixture_files['lib/sandbox.rb'])
+      end
+    end
+
     it 'requires the actual owner-constructed client to match before generation or provider access' do
       configured = Legion::Extensions::Github::Client.new(api_url: 'https://enterprise.example/api/v3')
       allow(Legion::Extensions::Github::Client).to receive(:new).and_return(configured)
@@ -152,7 +166,8 @@ RSpec.describe Legion::Extensions::Developer::Runners::Developer do
     end
 
     it 'does not substitute the base repository when the native workspace receipt is missing' do
-      allow(runner).to receive(:reuse_worktree).and_return(success: true, branch: fixture_branch, repo_path: project)
+      allow(Legion::Extensions::Developer::Helpers::Implementation).to receive(:reuse_worktree).and_return(success: true, branch: fixture_branch,
+                                                                                                           repo_path: project)
       allow(Legion::LLM::Prompt).to receive(:dispatch).and_return(synthetic_model_reply)
       result = runner.implement(work_item: work_item)
 
@@ -185,7 +200,7 @@ RSpec.describe Legion::Extensions::Developer::Runners::Developer do
     it 'reports malformed cached context with the native exception helper' do
       Legion::Cache.set('fleet:context:invalid', '{')
       item = work_item.merge(pipeline: work_item[:pipeline].merge(context_ref: 'fleet:context:invalid'))
-      expect(runner).to receive(:handle_exception).with(instance_of(Legion::JSON::ParseError), level: :warn,
+      expect(Legion::Extensions::Developer::Helpers::Implementation).to receive(:handle_exception).with(instance_of(Legion::JSON::ParseError), level: :warn,
                                                       operation: :load_context, work_item_id: work_item[:work_item_id])
       expect(runner.implement(work_item: item)[:success]).to be true
     end

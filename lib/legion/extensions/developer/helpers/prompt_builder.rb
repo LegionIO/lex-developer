@@ -5,9 +5,10 @@ module Legion
     module Developer
       module Helpers
         module PromptBuilder
+          include Legion::Extensions::Helpers::Lex
           extend self
 
-          def build_implementation_prompt(work_item:, context: nil)
+          def build_implementation_prompt(work_item:, context: nil, **)
             plan = work_item.dig(:pipeline, :plan) || {}
             repo = work_item[:repo] || {}
 
@@ -46,7 +47,7 @@ module Legion
             PROMPT
           end
 
-          def build_feedback_prompt(work_item:, context: nil)
+          def build_feedback_prompt(work_item:, context: nil, **)
             feedback = work_item.dig(:pipeline, :feedback_history) || []
             attempt = work_item.dig(:pipeline, :attempt) || 0
 
@@ -74,12 +75,10 @@ module Legion
             PROMPT
           end
 
-          def thinking_budget(attempt:)
+          def thinking_budget(attempt:, **)
             budget = base_thinking_budget * (2**attempt)
             [budget, max_thinking_budget].min
           end
-
-          private
 
           def max_thinking_budget
             Legion::Settings.dig(:fleet, :llm, :thinking_budget_max_tokens) || 64_000

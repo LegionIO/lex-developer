@@ -19,6 +19,18 @@ module Legion
             include Legion::Logging::Helper
             include Legion::Extensions::Developer::Helpers::ProjectSchema
 
+            def read_record(request_id:, scope_ref:, task_context:, operation_id: nil, reference: nil, **)
+              reject! unless operation_id || reference
+              rows = where(tenant_id: tenant(task_context: task_context), request_id: request_id, scope_ref: scope_ref)
+              row = operation_id ? rows.where(operation_id: operation_id).first : rows.where(reference: reference).first
+              row&.snapshot
+            end
+
+            def commit_record(scope_ref:, operation_id:, input_digest:, expected_state:, state:, payload:, task_context:, **comparison)
+              commit_transition(scope_ref: scope_ref, operation_id: operation_id, input_digest: input_digest, expected_state: expected_state,
+                                state: state, payload: payload, task_context: task_context, **comparison).snapshot
+            end
+
             def commit_transition(scope_ref:, operation_id:, input_digest:, expected_state:, state:, payload:, task_context:,
                                   **comparison)
               tenant_id = tenant(task_context: task_context)
@@ -54,15 +66,13 @@ module Legion
                          expected_generation: comparison[:expected_generation], expected_receipt_digest: comparison[:expected_receipt_digest])
             end
 
-            private
-
-            def immutable_identity(payload:)
+            def immutable_identity(payload:, **)
               identity = payload.slice(:action, :destination, :request, :input)
               identity[:effect] = payload.fetch(:effect).slice(:kind, :task_id, :root_task_id)
               bytes(value: identity)
             end
 
-            def effect_request(payload:, scope_ref:, tenant_id:)
+            def effect_request(payload:, scope_ref:, tenant_id:, **)
               identity = payload.fetch(:request)
               query = { tenant_id: tenant_id, scope_ref: scope_ref, project_ref: identity[:project_ref], request_ref: identity[:request_ref],
                         revision: identity[:request_revision], request_digest: identity[:request_digest] }
@@ -72,15 +82,15 @@ module Legion
               request
             end
 
-            def insert_intent(key:, values:, expected_state:)
+            def insert_intent(key:, values:, expected_state:, **)
               reject!(reason: :effect_conflict) unless expected_state == 'absent' && values[:state] == 'admitted'
-              db.transaction(savepoint: true) { create(key.merge(values, generation: 1, created_at: Time.now.utc)) }
+              create(key.merge(values, generation: 1, created_at: Time.now.utc))
             rescue Sequel::UniqueConstraintViolation => e
               handle_exception(e, level: :warn, operation: :commit_project_effect)
-              where(key).for_update.first
+              where(key).first
             end
 
-            def compare_transition(record:, values:, expected_state:, expected_generation:, expected_receipt_digest:)
+            def compare_transition(record:, values:, expected_state:, expected_generation:, expected_receipt_digest:, **)
               original = json_load(record[:payload_bytes].to_s).dig(:effect, :identity)
               proposed = json_load(values[:payload_bytes].to_s).dig(:effect, :identity)
               unless record[:state] == expected_state && record[:generation] == expected_generation && record[:payload_digest] == expected_receipt_digest &&
@@ -90,34 +100,42 @@ module Legion
               end
             end
 
-            def transition(key:, values:, expected_state:, expected_generation:, expected_receipt_digest:)
-              result = nil
-              db.transaction(mode: db.database_type == :sqlite ? :immediate : nil) do
-                result = where(key).first
-                result ||= insert_intent(key: key, values: values, expected_state: expected_state)
-                reject!(reason: :effect_conflict) unless result && result[:identity_bytes].to_s.b == values[:identity_bytes].to_s.b
-                next if result[:state] == values[:state] && result[:payload_bytes].to_s.b == values[:payload_bytes].to_s.b
+            def transition(key:, values:, expected_state:, expected_generation:, expected_receipt_digest:, **)
+              result = where(key).first
+              result ||= insert_intent(key: key, values: values, expected_state: expected_state)
+              reject!(reason: :effect_conflict) unless result && result[:identity_bytes].to_s.b == values[:identity_bytes].to_s.b
+              return result if result[:state] == values[:state] && result[:payload_bytes].to_s.b == values[:payload_bytes].to_s.b
 
-                compare_transition(record: result, values: values, expected_state: expected_state,
-                                   expected_generation: expected_generation, expected_receipt_digest: expected_receipt_digest)
-                updates = values.merge(generation: result[:generation] + 1)
-                changed = where(key.merge(generation: result[:generation], payload_digest: result[:payload_digest], state: expected_state)).update(updates)
-                unless changed == 1
-                  result = where(key).for_update.first
-                  reject!(reason: :effect_conflict) unless identical_transition?(record: result, values: values)
-                  next
-                end
-                result = where(key).first
-              end
-              result
+              compare_transition(record: result, values: values, expected_state: expected_state,
+                                 expected_generation: expected_generation, expected_receipt_digest: expected_receipt_digest)
+              changed = conditional_transition(key: key, generation: result[:generation], payload_digest: result[:payload_digest],
+                                               expected_state: expected_state, values: values.merge(generation: result[:generation] + 1))
+              winner = where(key).first
+              reject!(reason: :effect_conflict) unless changed == 1 || (changed.zero? && identical_transition?(record: winner, values: values))
+              winner
             end
 
-            def identical_transition?(record:, values:)
+            def conditional_transition(key:, generation:, payload_digest:, expected_state:, values:, **)
+              attributes = values.dup
+              %i[identity_bytes payload_bytes evidence_bytes].each do |field|
+                attributes[field] = Sequel.blob(attributes[field]) if attributes[field]
+              end
+              where(key.merge(generation: generation, payload_digest: payload_digest, state: expected_state)).update(attributes)
+            end
+
+            def identical_transition?(record:, values:, **)
               return false unless record
 
               record[:request_id] == values[:request_id] && record[:state] == values[:state] &&
                 record[:identity_bytes].to_s.b == values[:identity_bytes].to_s.b && record[:payload_bytes].to_s.b == values[:payload_bytes].to_s.b
             end
+          end
+
+          def snapshot(**)
+            unless Legion::Extensions::Developer::Helpers::ProjectSchema.digest(bytes: self[:payload_bytes].to_s) == self[:payload_digest]
+              Legion::Extensions::Developer::Helpers::ProjectSchema.reject!(reason: :digest_mismatch)
+            end
+            { success: true, state: self[:state].to_sym, receipt: receipt, generation: self[:generation], transition_digest: self[:payload_digest] }
           end
 
           def receipt(**)
