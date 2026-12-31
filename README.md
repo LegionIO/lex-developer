@@ -2,6 +2,13 @@
 
 Fleet Pipeline stage 3: code generation and PR creation. Receives a planned work item, materializes the target repository, generates code via LLM, commits the changes, opens a draft PR, and handles the feedback loop when a validator rejects. Also ships finalized work — marking PRs ready, adding labels, posting summaries, and cleaning up.
 
+The durable `lex.developer` topic exchange routes `lex.developer.runners.developer.implement`
+to the Developer queue, `lex.developer.runners.developer.incorporate_feedback` to the
+Feedback queue, and `lex.developer.runners.ship.#` to the Ship queue. The existing
+`lex.developer.runners.feedback.#` route also continues to reach Feedback. Version 0.1.4
+declares those bindings explicitly through the native extension transport and preserves
+the generated `lex.developer.dlx` fanout exchange without replacing broker resources.
+
 ## Pipeline Position
 
 ```
