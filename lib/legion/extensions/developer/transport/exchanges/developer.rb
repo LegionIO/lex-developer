@@ -11,7 +11,7 @@ module Legion
             end
 
             def exchange_options
-              { type: 'topic', durable: true }
+              { durable: true }
             end
           end
         end
