@@ -89,7 +89,9 @@ RSpec.shared_context 'an owned candidate project' do
     allow(Legion::Extensions::Github::Runners::PullRequests).to receive(:connection).and_return(connection)
     allow(Legion::Extensions::Github::Client).to receive(:new).and_wrap_original do |original, **options|
       reader = original.call(**options)
-      allow(reader).to receive(:connection) do |**|
+      allow(reader).to receive(:connection) do |**connection_options|
+        next connection unless connection_options[:json_decoder] == Legion::JSON
+
         Faraday.new(url: 'https://api.github.com') do |transport|
           transport.request :json
           transport.response :json, content_type: /\bjson$/, parser_options: { decoder: Legion::JSON }

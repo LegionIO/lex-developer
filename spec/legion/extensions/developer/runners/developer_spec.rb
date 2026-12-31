@@ -47,6 +47,16 @@ RSpec.describe Legion::Extensions::Developer::Runners::Developer do
   end
 
   describe '#implement' do
+    it 'requires the actual owner-constructed client to match before generation or provider access' do
+      configured = Legion::Extensions::Github::Client.new(api_url: 'https://enterprise.example/api/v3')
+      allow(Legion::Extensions::Github::Client).to receive(:new).and_return(configured)
+      result = runner.implement(work_item: work_item)
+      expect(result).to include(success: false, error: :unsupported_github_client)
+      expect(Legion::LLM::Prompt).not_to have_received(:dispatch)
+      expect(Legion::Extensions::Exec::Runners::Git).not_to have_received(:push)
+      expect(File.read(File.join(project, 'lib/sandbox.rb'))).to eq(fixture_files['lib/sandbox.rb'])
+    end
+
     [['https://github.com/example/ruby.git', 'git@github.com:example/ruby.git'],
      ['git@github.com:example/ruby.git', 'https://github.com/example/ruby.git']].each do |source, destination|
       it "preserves the configured public transport from #{source.split(':').first} to #{destination.split(':').first}" do
@@ -63,6 +73,7 @@ RSpec.describe Legion::Extensions::Developer::Runners::Developer do
       expect(remote[:success]).to be(true)
       result = runner.implement(work_item: work_item)
       expect(result).to include(success: false, reason: :remote_ambiguous)
+      expect(result).not_to have_key(:github_client)
       expect(Legion::LLM::Prompt).not_to have_received(:dispatch)
       expect(Legion::Extensions::Exec::Runners::Git).not_to have_received(:push)
     end

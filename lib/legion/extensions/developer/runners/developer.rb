@@ -92,13 +92,20 @@ module Legion
             repository = repository_identity(work_item: work_item)
             return repository unless repository[:success]
 
+            client = Legion::Extensions::Github::Client.new
+            endpoint = client.opts[:api_url]
+            unless endpoint.is_a?(String) && endpoint.match?(%r{\Ahttps://api\.github\.com(?::443)?/?\z}i)
+              return { success: false, error: :unsupported_github_client }
+            end
+
             materialization = work_item[:pipeline][:branch_name] ? reuse_worktree(work_item: work_item) : materialize(work_item: work_item)
             unless materialization[:success]
               log.error "[fleet:developer] action=materialization_failed work_item_id=#{work_item[:work_item_id]} reason=#{materialization[:reason]}"
               return { success: false, error: :materialization_failed, message: materialization[:reason].to_s }
             end
 
-            implementation_context(work_item: work_item, materialization: materialization, binding: binding, repository: repository)
+            context = implementation_context(work_item: work_item, materialization: materialization, binding: binding, repository: repository)
+            context[:success] ? context.merge(github_client: client) : context
           end
 
           def implementation_result(work_item:, context:, changes:, file_paths:, outcome:, started_at:, **)
@@ -187,18 +194,19 @@ module Legion
             pushed = Legion::Extensions::Exec::Runners::Git.push(path: context[:workspace_path], remote: remote[:remote], branch: context[:branch])
             return git_failure(operation: :push, result: pushed).merge(verification_binding: expected) unless git_succeeded?(result: pushed)
 
-            published = pull_request_result(work_item: work_item, branch: context[:branch], file_paths: file_paths, head: current[:head])
+            published = pull_request_result(work_item: work_item, branch: context[:branch], file_paths: file_paths, head: current[:head],
+                                            client: context[:github_client])
             published.merge(verification_binding: expected)
           rescue IOError, SystemCallError => e
             handle_exception(e, level: :warn, operation: :developer_publication)
             { success: false, error: :publication_uncertain, uncertain: true, verification_binding: expected }
           end
 
-          def pull_request_result(work_item:, branch:, file_paths:, head:, **)
+          def pull_request_result(work_item:, branch:, file_paths:, head:, client:, **)
             existing = work_item.dig(:pipeline, :pr_number)
-            return observed_pull_request(work_item: work_item, number: existing, head: head) if existing.is_a?(Integer) && existing.positive?
+            return observed_pull_request(work_item: work_item, number: existing, head: head, client: client) if existing.is_a?(Integer) && existing.positive?
 
-            response = create_pull_request(work_item: work_item, branch: branch, file_paths: file_paths)
+            response = create_pull_request(work_item: work_item, branch: branch, file_paths: file_paths, client: client)
             body = response[:result] if response.is_a?(Hash)
             if body.is_a?(Hash)
               body = body.transform_keys(&:to_sym)
@@ -214,8 +222,8 @@ module Legion
             { success: false, error: :publication_uncertain, operation: :create_pull_request, uncertain: true }
           end
 
-          def observed_pull_request(work_item:, number:, head:, **)
-            evidence = Legion::Extensions::Github::Client.new.pull_request_evidence(
+          def observed_pull_request(work_item:, number:, head:, client:, **)
+            evidence = client.pull_request_evidence(
               owner: work_item.dig(:repo, :owner), repo: work_item.dig(:repo, :name), pull_number: number, expected_head_sha: head
             )
             target = evidence[:target]
@@ -351,12 +359,12 @@ module Legion
             Digest::SHA256.hexdigest(File.binread(target, Legion::Extensions::Exec.settings[:isolation][:source_bytes] + 1))
           end
 
-          def create_pull_request(work_item:, branch:, file_paths:)
+          def create_pull_request(work_item:, branch:, file_paths:, client:)
             owner = work_item.dig(:repo, :owner)
             repo_name = work_item.dig(:repo, :name)
             default_branch = work_item.dig(:repo, :default_branch) || 'main'
 
-            Legion::Extensions::Github::Runners::PullRequests.create_pull_request(
+            client.create_pull_request(
               owner: owner,
               repo:  repo_name,
               base:  default_branch,

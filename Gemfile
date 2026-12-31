@@ -13,7 +13,7 @@ group :test do
   validator_source = File.directory?(validator_companion) ? { path: validator_companion } : {}
   gem 'legionio', '>= 1.9.29', require: false
   gem 'legion-transport', '>= 1.4.35'
-  gem 'lex-validator', '>= 0.2.6', require: false, **validator_source
+  gem 'lex-validator', '>= 0.2.7', require: false, **validator_source
   gem 'rake'
   gem 'rspec', '~> 3.13'
   gem 'rspec_junit_formatter'
