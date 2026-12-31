@@ -27,6 +27,20 @@ module Legion
                 row&.snapshot
               end
 
+              def material_admission(request_id:, scope_ref:, operation_id:, task_context:, **)
+                record = where(tenant_id: tenant(task_context: task_context), request_id: request_id, scope_ref: scope_ref,
+                               operation_id: operation_id).first
+                return unless record
+
+                record.snapshot
+                payload = json_load(record[:payload_bytes].to_s)
+                evidence(value: payload, terminal: false)
+                original = record[:identity_bytes].to_s
+                reject!(reason: :effect_conflict) unless original.b == immutable_identity(payload: payload).b
+                { state: record[:state], reference: record[:reference], input_digest: record[:input_digest],
+                  identity: payload.dig(:effect, :identity), intent: json_load(original) }
+              end
+
               def commit_record(scope_ref:, operation_id:, input_digest:, expected_state:, state:, payload:, task_context:, **comparison)
                 commit_transition(scope_ref: scope_ref, operation_id: operation_id, input_digest: input_digest, expected_state: expected_state,
                                   state: state, payload: payload, task_context: task_context, **comparison).snapshot

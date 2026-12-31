@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.8] - 2026-12-31
+
+### Fixed
+- Recover an already committed declared material output after a lost acknowledgement through the existing required `read_material(digest:)` keyword, accepting explicit nil only for its original bound admitted or uncertain material intent.
+- Return the actual verified digest and byte length for that read-only recovery; keep ordinary known-digest lookup results unchanged and reject missing input/source commitments or stale native intent.
+
 ## [0.1.7] - 2026-12-31
 
 ### Fixed

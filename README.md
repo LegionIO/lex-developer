@@ -88,6 +88,28 @@ not imply rollback of earlier writes.
 | `commit_effect` | Compare and commit an external-effect transition. |
 | `commit_material` | Commit one declared output slot, replaying identical bytes. |
 
+From version 0.1.8, `read_material` still requires the `digest:` keyword. An explicit
+`nil` can recover only an already committed, unique declared output slot with its exact
+role, original tenant/request/operation and native task/assignment binding, backed by
+the same admitted or uncertain `material` effect intent. It cannot read input/source
+material without its known digest, choose a newer request, create output or complete
+an effect. Recovery returns the actual verified stored `digest` and `byte_length`
+alongside the bytes and reference. Ordinary known-digest reads keep their existing
+result fields and need no effect admission.
+
+Pure assessment has no invented process/model effect. Its observable effect is a real
+material-owner write: record admitted intent with nil identity, call `commit_material`,
+then record submitted only after its genuine acknowledgement. Use the returned material
+reference as identity and its exact `{ success, reference, digest, byte_length }` as
+`observed_result`. Verify the eligible material bytes through `read_material` before
+committing completed. If the acknowledgement is lost, recover that same output from
+the original intent; never repeat a judgment or fabricate a receipt. All effect CAS
+updates use the previous effect result's `generation` and `transition_digest`, not the
+artifact digest. The completed effect receipt is the predecessor of a later canonical
+`assignment` material; outgoing handoff fields remain outside that effect payload.
+Actual floating-point assessment values can remain in opaque result material bytes;
+canonical request/effect/assignment payloads still reject every Float, including 1.0.
+
 A request contains `schema: 1`, `project_ref`, `request_ref`, positive
 `request_revision`, `scope_ref`, `request_kind` (`construct`, `consume` or
 `consequence`), a `materials` Array and an `operations` Hash keyed by operation ID.

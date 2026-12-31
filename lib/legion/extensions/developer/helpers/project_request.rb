@@ -84,8 +84,17 @@ module Legion
               row, operation = operation_record(scope_ref: scope_ref, operation_id: operation_id, task_context: task_context)
               references = [operation[:input_ref], *operation.fetch(:materials, []), *operation[:outputs].values.map { |output| output[:reference] }]
               reject!(reason: :invalid_manifest) unless references.include?(reference)
+              reject!(reason: :digest_mismatch) unless digest.nil? || digest?(value: digest)
+              if digest.nil?
+                slot = material_recovery_slot(row: row, operation: operation, operation_id: operation_id,
+                                              reference: reference, role: role, task_context: task_context)
+              end
               material = material_record(row: row, reference: reference, digest: digest, role: role, task_context: task_context)
-              { success: true, material: material[:material], reference: reference, digest: digest }
+              return { success: true, material: material[:material], reference: reference, digest: digest } unless digest.nil?
+
+              reject!(reason: :invalid_manifest) unless material[:byte_length] <= slot[:max_bytes]
+              { success: true, material: material[:material], reference: material[:reference], digest: material[:digest],
+                byte_length: material[:byte_length] }
             end
           end
 
@@ -196,6 +205,37 @@ module Legion
           def material_record(row:, reference:, digest:, role:, task_context:, **)
             Legion::Extensions::Developer::Data::Model::DeveloperMaterial.read_record(request_id: row[:id], scope_ref: row[:scope_ref], reference: reference,
                                                                                       digest: digest, role: role, task_context: task_context)
+          end
+
+          def material_recovery_slot(row:, operation:, operation_id:, reference:, role:, task_context:, **)
+            slots = operation.fetch(:outputs).values.select { |slot| slot[:role] == role }
+            sources = [operation[:input_ref], *operation.fetch(:materials, []), *row[:request].fetch(:materials, []).map { |item| item[:reference] }]
+            unless slots.size == 1 && slots.first[:reference] == reference && slots.first[:expected_absence] == true && !sources.include?(reference)
+              reject!(reason: :invalid_manifest)
+            end
+            verify_material_intent(row: row, operation: operation, operation_id: operation_id, reference: reference, task_context: task_context)
+            slots.first
+          end
+
+          def verify_material_intent(row:, operation:, operation_id:, reference:, task_context:, **)
+            admission = Legion::Extensions::Developer::Data::Model::DeveloperEffect.material_admission(
+              request_id: row[:id], scope_ref: row[:scope_ref], operation_id: operation_id, task_context: task_context
+            )
+            unless admission && %w[admitted uncertain].include?(admission[:state]) && admission[:reference] == operation[:effect_receipt_ref] &&
+                   (admission[:identity].nil? || admission[:identity] == reference)
+              reject!(reason: :effect_conflict)
+            end
+            context = operation_context(task_context: task_context)
+            expected = {
+              action: operation[:action], destination: operation[:destination],
+              request: { tenant_id: row[:tenant_id], project_ref: row[:project_ref], request_ref: row[:request_ref],
+                         request_revision: row[:revision], request_digest: row[:request_digest] },
+              input: { reference: operation[:input_ref], digest: admission[:input_digest] },
+              effect: { kind: 'material', task_id: context[:task_id], root_task_id: context[:master_id] || context[:task_id] }
+            }
+            reject!(reason: :effect_conflict) unless admission[:intent] == expected
+            verify_current_assignment(row: row, operation: operation, operation_id: operation_id,
+                                      input_digest: admission[:input_digest], task_context: task_context)
           end
 
           def verify_current_assignment(row:, operation:, operation_id:, task_context:, input_digest: nil, **)

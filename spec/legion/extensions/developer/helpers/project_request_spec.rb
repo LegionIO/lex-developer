@@ -50,13 +50,28 @@ RSpec.describe Legion::Extensions::Developer::Helpers::ProjectRequest do
     run_native_custody_scenario(description: 'stores a genuine supported pending approval without returning an approval or starting external effects')
   end
 
-  def run_native_custody_scenario(description:, **)
-    fixture = File.expand_path('../../../../fixtures/native_custody.rb', __dir__)
-    Dir.mktmpdir('developer-custody-') do |directory|
-      env = { 'LEGION_MODE' => 'infra', 'LEGION_DNS_BOOTSTRAP' => 'false', 'LEGION_SETTINGS_DIRS' => directory }
-      out, error, status = Open3.capture3(env, RbConfig.ruby, '-rbundler/setup', fixture, description, directory, chdir: directory)
-      expect(status).to be_success, "#{error}\n#{out}"
-      expect(out.lines.last&.strip).to eq('native-custody-scenario-passed')
+  it 'recovers exact admitted and uncertain assessment output after a lost acknowledgement and native owner reconnect' do
+    Dir.mktmpdir('developer-material-recovery-') do |directory|
+      run_native_custody_scenario(description: 'commits assessment material before a lost acknowledgement', directory: directory)
+      run_native_custody_scenario(description: 'recovers assessment material after owner reconnect', directory: directory, mode: 'agent')
     end
+  end
+
+  it 'rejects ineligible or stale material recovery intents without changing their effect' do
+    run_native_custody_scenario(description: 'rejects ineligible or stale material recovery intents')
+  end
+
+  def run_native_custody_scenario(description:, directory: nil, mode: 'infra', **)
+    return execute_native_custody_scenario(description: description, directory: directory, mode: mode) if directory
+
+    Dir.mktmpdir('developer-custody-') { |owned| execute_native_custody_scenario(description: description, directory: owned, mode: mode) }
+  end
+
+  def execute_native_custody_scenario(description:, directory:, mode:, **)
+    fixture = File.expand_path('../../../../fixtures/native_custody.rb', __dir__)
+    env = { 'LEGION_MODE' => mode, 'LEGION_DNS_BOOTSTRAP' => 'false', 'LEGION_SETTINGS_DIRS' => directory }
+    out, error, status = Open3.capture3(env, RbConfig.ruby, '-rbundler/setup', fixture, description, directory, chdir: directory)
+    expect(status).to be_success, "#{error}\n#{out}"
+    expect(out.lines.last&.strip).to eq('native-custody-scenario-passed')
   end
 end

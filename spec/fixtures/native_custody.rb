@@ -25,7 +25,10 @@ module DeveloperCustodyFixture
     'recovers the identical winner after losing an effect compare-and-swap'                                       => :identical_cas,
     'rejects the contradictory winner after losing an effect compare-and-swap'                                    => :contradictory_cas,
     'preserves earlier native writes when a later material conflicts without an application transaction'          => :partial_materials,
-    'stores a genuine supported pending approval without returning an approval or starting external effects'      => :native_pending_approval
+    'stores a genuine supported pending approval without returning an approval or starting external effects'      => :native_pending_approval,
+    'commits assessment material before a lost acknowledgement'                                                   => :material_ack_write,
+    'recovers assessment material after owner reconnect'                                                          => :material_ack_read,
+    'rejects ineligible or stale material recovery intents'                                                       => :material_recovery_boundaries
   }.freeze
 
   def identical_cas(**)
@@ -70,9 +73,10 @@ module DeveloperCustodyFixture
       invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest],
       task_context: task_context
     )
+    declared = row.request.fetch(:operations).fetch(:'observe-1')
     assignment = { schema: 1, project_ref: 'project-1', request_ref: 'request-1', request_revision: 1, request_digest: saved[:request_digest],
-                   scope_ref: 'scope-1', operation_id: 'observe-1', action: 'observe', destination: operation[:destination], output_scope: 'scope-1',
-                   outputs: operation[:outputs], effect_receipt_ref: 'effect-8', next_stage: 'grade', construction_policy: 'independently_assessed' }
+                   scope_ref: 'scope-1', operation_id: 'observe-1', action: 'observe', destination: declared[:destination], output_scope: 'scope-1',
+                   outputs: declared[:outputs], effect_receipt_ref: 'effect-8', next_stage: 'grade', construction_policy: 'independently_assessed' }
     bytes = schema.bytes(value: assignment)
     Legion::Extensions::Developer::Data::Model::DeveloperMaterial.commit(request: row, reference: 'input-1', role: 'assignment', bytes: bytes,
                                                                          task_context: task_context)
@@ -347,6 +351,105 @@ scope_ref: 'scope-1' })
     else
       expect(result).to include(success: false, reason: :effect_conflict)
     end
+  end
+
+  def assessment_material(tenant_id:, role: 'assessment', admit: true, kind: 'material', commit: true, **)
+    task_context = context.merge(tenant_id: tenant_id)
+    Legion::Data::Model::Tenant.create(tenant_id: tenant_id, name: 'Synthetic material recovery')
+    source = 'original assessment source'
+    outputs = operation[:outputs].merge(observation: operation[:outputs][:observation].merge(role: role))
+    value = request.merge(materials:  [{ reference: 'source-1', role: 'source', byte_length: source.bytesize, sha256: schema.digest(bytes: source) }],
+                          operations: request[:operations].merge('observe-1': operation.merge(outputs: outputs)))
+    saved = save_request(value: value, task_context: task_context, initial_materials: [{ reference: 'source-1', role: 'source', bytes: source }])
+    expect(saved).to include(success: true)
+    task_context = task_context.merge(entry_binding: { tenant_id: tenant_id, request_revision: 1,
+                                                      request_digest: saved[:request_digest], scope_ref: 'scope-1' })
+    _, input_digest = prepare_assignment(saved: saved, task_context: task_context)
+    payload = effect_payload(saved: saved, input_digest: input_digest, task_context: task_context)
+    payload = payload.merge(effect: payload[:effect].merge(kind: kind))
+    prior = transition(payload: payload, task_context: task_context) if admit
+    expect(prior).to include(success: true, state: :admitted, receipt: nil) if admit
+    bytes = Legion::JSON.dump({ score: 0.5, accepted: false, evidence: 'actual pure assessment bytes' })
+    if commit
+      receipt = Legion::Extensions::Developer::Helpers::ProjectRequest.commit_material(
+        scope_ref: 'scope-1', operation_id: 'observe-1', role: role, bytes: bytes, expected_absence: true, task_context: task_context
+      )
+      expect(receipt).to include(success: true, reference: 'observation-8')
+    end
+    { context: task_context, payload: payload, prior: prior, receipt: receipt, bytes: bytes, role: role }
+  end
+
+  def material_ack_write(**)
+    records = [%w[tenant-admitted assessment], %w[tenant-uncertain project_measurement]].map do |tenant_id, role|
+      record = assessment_material(tenant_id: tenant_id, role: role)
+      if role == 'project_measurement'
+        record[:prior] = transition(payload: record[:payload], from: :admitted, state: :uncertain,
+                                    previous: record[:prior], task_context: record[:context])
+        expect(record[:prior]).to include(success: true, state: :uncertain, receipt: nil)
+      end
+      record
+    end
+    # Expected data is for the owning full-suite observer, never a supplied acknowledgement.
+    File.binwrite(File.join(Dir.pwd, 'material-recovery-expected.json'), Legion::JSON.dump(records))
+  end
+
+  def recover_material(record:, **overrides)
+    Legion::Extensions::Developer::Helpers::ProjectRequest.read_material(
+      scope_ref: 'scope-1', operation_id: 'observe-1', reference: 'observation-8', digest: nil,
+      role: record[:role], task_context: record[:context], **overrides
+    )
+  end
+
+  def material_ack_read(**)
+    records = Legion::JSON.load(File.binread(File.join(Dir.pwd, 'material-recovery-expected.json')))
+    records.each { |record| verify_recovered_material(record: record) }
+    expect(Legion::Extensions::Developer::Data::Model::DeveloperEffect.count).to eq(2)
+    expect(Legion::Extensions::Developer::Data::Model::DeveloperMaterial.count).to eq(6)
+  end
+
+  def verify_recovered_material(record:, **)
+    before = Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1', task_context: record[:context])
+    expect(before).to include(success: true, state: record[:prior][:state].to_sym, receipt: nil)
+    recovered = recover_material(record: record)
+    expect(recovered).to eq(record[:receipt].merge(material: record[:bytes]))
+    expect(Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1',
+                                                                         task_context: record[:context])).to eq(before)
+    payload = record[:payload].merge(effect:          record[:payload][:effect].merge(identity: recovered[:reference]),
+                                     observed_result: recovered.slice(:success, :reference, :digest, :byte_length))
+    submitted = transition(payload: payload, from: before[:state], state: :submitted, previous: before, task_context: record[:context])
+    expect(submitted).to include(success: true, state: :submitted)
+    known = recover_material(record: record, digest: recovered[:digest])
+    expect(known).to eq(success: true, material: record[:bytes], reference: recovered[:reference], digest: recovered[:digest])
+    completed = transition(payload: payload, from: :submitted, state: :completed, previous: submitted, task_context: record[:context])
+    expect(completed).to include(success: true, state: :completed, receipt: submitted[:receipt])
+    expect(transition(payload: payload, from: :submitted, state: :completed, previous: submitted, task_context: record[:context])).to eq(completed)
+  end
+
+  def material_recovery_boundaries(**)
+    record = assessment_material(tenant_id: 'tenant-guarded')
+    [
+      { reference: 'input-1', role: 'assignment' }, { reference: 'source-1', role: 'source' },
+      { role: 'project_measurement' }, { digest: '0' * 64 }, { digest: false }, { digest: 123 },
+      { task_context: record[:context].merge(task_id: 99) },
+      { task_context: record[:context].merge(master_id: 99) },
+      { task_context: record[:context].merge(function_id: 18) },
+      { task_context: record[:context].merge(entry_binding: record[:context][:entry_binding].merge(request_revision: 2)) }
+    ].each do |mismatch|
+      expect(recover_material(record: record, **mismatch)).to include(success: false)
+    end
+    [['tenant-no-admission', { admit: false }], ['tenant-wrong-kind', { kind: 'process' }],
+     ['tenant-no-output', { commit: false }]].each do |tenant_id, options|
+      other = assessment_material(tenant_id: tenant_id, **options)
+      expect(recover_material(record: other)).to include(success: false)
+    end
+    expect(recover_material(record: record, digest: record[:receipt][:digest])).to eq(
+      success: true, material: record[:bytes], reference: 'observation-8', digest: record[:receipt][:digest]
+    )
+    bad_payload = record[:payload].merge(effect: record[:payload][:effect].merge(identity: record[:receipt][:reference]), observed_result: { score: 0.5 })
+    expect(transition(payload: bad_payload, from: :admitted, state: :submitted, previous: record[:prior],
+                      task_context: record[:context])).to include(success: false, reason: :invalid_manifest)
+    expect(Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1',
+                                                                         task_context: record[:context])).to eq(record[:prior])
   end
 
   def native_pending_approval(**)
