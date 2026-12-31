@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.7] - 2026-12-31
+
+### Fixed
+- Use the native `Legion::Extensions::Developer::Data::Model` namespace and inherited model discovery instead of the newly introduced singleton selector.
+- Match model file names to their existing static class names; document the direct Ruby constant and require-path changes without aliases.
+- Preserve existing tables, schema, IDs, associations and ProjectRequest/runner/Client call contracts.
+
 ## [0.1.6] - 2026-12-31
 
 ### Changed

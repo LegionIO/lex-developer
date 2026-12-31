@@ -43,15 +43,16 @@ module DeveloperDataLifecycleFixture
 
   def record_effect(saved:, task_context:, **)
     schema = Legion::Extensions::Developer::Helpers::ProjectSchema
-    row = Legion::Data::Model::Developer::DeveloperRequest.reopen(invocation_ref: saved[:invocation_ref],
-                                                                  invocation_digest: saved[:invocation_digest], task_context: task_context)
+    row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.reopen(invocation_ref: saved[:invocation_ref],
+                                                                              invocation_digest: saved[:invocation_digest], task_context: task_context)
     operation = row.request[:operations][:'observe-1']
     assignment = { schema: 1, project_ref: 'project-1', request_ref: 'request-1', request_revision: 1, request_digest: saved[:request_digest],
                    scope_ref: 'scope-1', operation_id: 'observe-1', action: operation[:action], destination: operation[:destination],
                    output_scope: 'scope-1', outputs: operation[:outputs], effect_receipt_ref: operation[:effect_receipt_ref],
                    construction_policy: 'independently_assessed' }
     bytes = schema.bytes(value: assignment)
-    Legion::Data::Model::Developer::DeveloperMaterial.commit(request: row, reference: 'input-1', role: 'assignment', bytes: bytes, task_context: task_context)
+    Legion::Extensions::Developer::Data::Model::DeveloperMaterial.commit(request: row, reference: 'input-1', role: 'assignment', bytes: bytes,
+                                                                         task_context: task_context)
     payload = { schema: 1, action: 'observe', destination: operation[:destination],
                 request: { tenant_id: task_context[:tenant_id], project_ref: 'project-1', request_ref: 'request-1', request_revision: 1,
                            request_digest: saved[:request_digest] },
@@ -93,8 +94,8 @@ module DeveloperDataLifecycleFixture
       task_context = context(tenant_id: saved[:tenant_id])
       check(value: Legion::Data::Model::Tenant.where(tenant_id: saved[:tenant_id]).count == 1, message: 'native tenant identity changed')
       saved[:revisions].each do |revision|
-        row = Legion::Data::Model::Developer::DeveloperRequest.reopen(invocation_ref: revision[:invocation_ref],
-                                                                      invocation_digest: revision[:invocation_digest], task_context: task_context)
+        row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.reopen(invocation_ref: revision[:invocation_ref],
+                                                                                  invocation_digest: revision[:invocation_digest], task_context: task_context)
         check(value:   row.request[:request_revision] == revision[:request_revision] && row[:invocation_association].nil?,
               message: 'exact request identity changed')
         material = owner.read_material(scope_ref: row[:scope_ref], operation_id: 'observe-1', reference: 'source-1', role: 'source',
@@ -112,8 +113,8 @@ module DeveloperDataLifecycleFixture
   end
 
   def record_counts(**)
-    [Legion::Data::Model::Developer::DeveloperRequest.count, Legion::Data::Model::Developer::DeveloperMaterial.count,
-     Legion::Data::Model::Developer::DeveloperEffect.count]
+    [Legion::Extensions::Developer::Data::Model::DeveloperRequest.count, Legion::Extensions::Developer::Data::Model::DeveloperMaterial.count,
+     Legion::Extensions::Developer::Data::Model::DeveloperEffect.count]
   end
 
   def prepare_owner(phase:, **)
@@ -122,11 +123,17 @@ module DeveloperDataLifecycleFixture
     Legion::Extensions::Developer.build_settings
     check(value: Legion::Extensions::Developer.settings[:custody][:enabled] == false, message: 'custody autoactivated before native owner startup')
     Legion::Extensions::Developer.build_data
+    check(value:   Legion::Extensions::Developer::Data.models_class.equal?(Legion::Extensions::Developer::Data::Model),
+          message: 'native default model namespace changed')
+    tables = [Legion::Extensions::Developer::Data::Model::DeveloperRequest.table_name,
+              Legion::Extensions::Developer::Data::Model::DeveloperMaterial.table_name,
+              Legion::Extensions::Developer::Data::Model::DeveloperEffect.table_name]
+    check(value: tables == %i[developer_requests developer_materials developer_effects], message: 'native Developer table identities changed')
     check(value:   Legion::Extensions::Developer.settings[:custody][:enabled] == false && !Legion::Extensions::Developer.data_required?,
           message: 'native owner startup autoactivated custody')
     catalog = Legion::Data::Model::Extension[namespace: 'Legion::Extensions::Developer']
     check(value: catalog && catalog[:schema_version] == 1, message: 'native catalog migration identity missing')
-    check(value: Legion::Data::Model::Developer::DeveloperRequest.available?, message: 'native owner bound another store')
+    check(value: Legion::Extensions::Developer::Data::Model::DeveloperRequest.available?, message: 'native owner bound another store')
     unavailable = Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1',
                                                                                 task_context: context(tenant_id: 'tenant-a'))
     check(value: unavailable[:reason] == :custody_unavailable, message: 'disabled custody read did not hold')

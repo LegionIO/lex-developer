@@ -25,14 +25,17 @@ module Legion
               reject! unless (declarations + initial_materials).all?(Hash)
               reject! if declarations.map { |item| item[:reference] }.uniq.size != declarations.size
               materials = validated_initial_materials(declarations: declarations, materials: initial_materials)
-              row = Legion::Data::Model::Developer::DeveloperRequest.record(
+              row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.record(
                 project_ref: project_ref, request_ref: request_ref, revision: revision, request: request,
                 expected_revision: expected_revision, task_context: task_context
               ).snapshot
               materials.each do |material|
-                Legion::Data::Model::Developer::DeveloperMaterial.commit_record(invocation_ref: row[:id], invocation_digest: row[:request_digest],
-                                                                                reference: material[:reference], role: material[:role], bytes: material[:bytes],
-                                                                                task_context: task_context)
+                Legion::Extensions::Developer::Data::Model::DeveloperMaterial.commit_record(
+                  invocation_ref: row[:id], invocation_digest: row[:request_digest],
+                  reference: material[:reference], role: material[:role],
+                  bytes: material[:bytes],
+                  task_context: task_context
+                )
               end
               log.info "Developer custody request recorded revision=#{revision} materials=#{materials.size}"
               request_projection(row: row).merge(invocation_ref: row[:id], invocation_digest: row[:request_digest]).except(:request)
@@ -43,8 +46,8 @@ module Legion
             custody(task_context: task_context) do
               identifier(value: project_ref)
               identifier(value: request_ref)
-              row = Legion::Data::Model::Developer::DeveloperRequest.resolve_record(project_ref: project_ref, request_ref: request_ref,
-                                                                                    task_context: task_context)
+              row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.resolve_record(project_ref: project_ref, request_ref: request_ref,
+                                                                                                task_context: task_context)
               request_projection(row: row)
             end
           end
@@ -60,7 +63,7 @@ module Legion
               assignment = json_load(material[:material])
               validate_assignment(value: assignment, row: row, operation_id: operation_id, operation: operation)
               if assignment[:predecessor_effect_ref]
-                predecessor = Legion::Data::Model::Developer::DeveloperEffect.read_record(
+                predecessor = Legion::Extensions::Developer::Data::Model::DeveloperEffect.read_record(
                   request_id: row[:id], scope_ref: scope_ref, reference: assignment[:predecessor_effect_ref], task_context: task_context
                 )
                 receipt = predecessor&.dig(:receipt)
@@ -89,8 +92,8 @@ module Legion
           def effect(scope_ref:, operation_id:, task_context:, **)
             custody(task_context: task_context) do
               row, = operation_record(scope_ref: scope_ref, operation_id: operation_id, task_context: task_context)
-              record = Legion::Data::Model::Developer::DeveloperEffect.read_record(request_id: row[:id], scope_ref: scope_ref,
-                                                                                   operation_id: operation_id, task_context: task_context)
+              record = Legion::Extensions::Developer::Data::Model::DeveloperEffect.read_record(request_id: row[:id], scope_ref: scope_ref,
+                                                                                               operation_id: operation_id, task_context: task_context)
               effect_projection(record: record)
             end
           end
@@ -101,12 +104,12 @@ module Legion
               reject! unless bytes(value: payload).bytesize <= settings[:custody][:max_material_bytes]
               row, operation = operation_record(scope_ref: scope_ref, operation_id: operation_id, task_context: task_context)
               verify_current_assignment(row: row, operation: operation, operation_id: operation_id, input_digest: input_digest, task_context: task_context)
-              record = Legion::Data::Model::Developer::DeveloperEffect.commit_record(scope_ref: scope_ref, operation_id: operation_id,
-                                                                                     input_digest: input_digest,
-                                                                                     expected_state: expected_state, state: state, payload: payload,
-                                                                                     task_context: task_context,
-                                                                                     expected_generation: comparison[:expected_generation],
-                                                                                     expected_receipt_digest: comparison[:expected_receipt_digest])
+              record = Legion::Extensions::Developer::Data::Model::DeveloperEffect.commit_record(scope_ref: scope_ref, operation_id: operation_id,
+                                                                                                 input_digest: input_digest,
+                                                                                                 expected_state: expected_state, state: state, payload: payload,
+                                                                                                 task_context: task_context,
+                                                                                                 expected_generation: comparison[:expected_generation],
+                                                                                                 expected_receipt_digest: comparison[:expected_receipt_digest])
               effect_projection(record: record)
             end
           end
@@ -120,9 +123,11 @@ module Legion
               slot = slots.first
               reject! unless bytes.bytesize <= [slot[:max_bytes], settings[:custody][:max_material_bytes]].min
               validate_successor(row: row, slot: slot, bytes: bytes, operation_id: operation_id, task_context: task_context) if role == 'assignment'
-              material = Legion::Data::Model::Developer::DeveloperMaterial.commit_record(invocation_ref: row[:id], invocation_digest: row[:request_digest],
-                                                                                         reference: slot[:reference], role: role, bytes: bytes,
-                                                                                         task_context: task_context)
+              material = Legion::Extensions::Developer::Data::Model::DeveloperMaterial.commit_record(
+                invocation_ref: row[:id], invocation_digest: row[:request_digest],
+                reference: slot[:reference], role: role, bytes: bytes,
+                task_context: task_context
+              )
               { success: true, reference: material[:reference], digest: material[:digest], byte_length: material[:byte_length] }
             end
           end
@@ -147,7 +152,7 @@ module Legion
             next_operation = row[:request].fetch(:operations)[assignment[:operation_id]&.to_sym]
             reject! unless next_operation && next_operation[:input_ref] == slot[:reference] && assignment[:operation_id] != operation_id
             validate_assignment(value: assignment, row: row, operation_id: assignment[:operation_id], operation: next_operation)
-            predecessor = Legion::Data::Model::Developer::DeveloperEffect.read_record(
+            predecessor = Legion::Extensions::Developer::Data::Model::DeveloperEffect.read_record(
               request_id: row[:id], scope_ref: row[:scope_ref], operation_id: operation_id, task_context: task_context
             )
             receipt = predecessor&.dig(:receipt)
@@ -162,8 +167,8 @@ module Legion
           def custody(task_context:, **)
             reject!(reason: :custody_unavailable) unless settings&.dig(:custody, :enabled) == true
             tenant(task_context: task_context)
-            unless defined?(Legion::Data::Model::Developer::DeveloperRequest) &&
-                   Legion::Data::Model::Developer::DeveloperRequest.available?
+            unless defined?(Legion::Extensions::Developer::Data::Model::DeveloperRequest) &&
+                   Legion::Extensions::Developer::Data::Model::DeveloperRequest.available?
               reject!(reason: :custody_unavailable)
             end
             log.debug 'Developer custody operation using the active named data owner'
@@ -182,20 +187,20 @@ module Legion
           def operation_record(scope_ref:, operation_id:, task_context:, **)
             identifier(value: scope_ref)
             identifier(value: operation_id)
-            row = Legion::Data::Model::Developer::DeveloperRequest.resolve_record(scope_ref: scope_ref, task_context: task_context)
+            row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.resolve_record(scope_ref: scope_ref, task_context: task_context)
             operation = row[:request].fetch(:operations)[operation_id.to_sym]
             reject! unless operation
             [row, operation]
           end
 
           def material_record(row:, reference:, digest:, role:, task_context:, **)
-            Legion::Data::Model::Developer::DeveloperMaterial.read_record(request_id: row[:id], scope_ref: row[:scope_ref], reference: reference,
-                                                                          digest: digest, role: role, task_context: task_context)
+            Legion::Extensions::Developer::Data::Model::DeveloperMaterial.read_record(request_id: row[:id], scope_ref: row[:scope_ref], reference: reference,
+                                                                                      digest: digest, role: role, task_context: task_context)
           end
 
           def verify_current_assignment(row:, operation:, operation_id:, task_context:, input_digest: nil, **)
-            record = Legion::Data::Model::Developer::DeveloperMaterial.read_record(request_id: row[:id], scope_ref: row[:scope_ref],
-                                                                                   reference: operation[:input_ref], task_context: task_context)
+            record = Legion::Extensions::Developer::Data::Model::DeveloperMaterial.read_record(request_id: row[:id], scope_ref: row[:scope_ref],
+                                                                                               reference: operation[:input_ref], task_context: task_context)
             result = resolve_assignment(scope_ref: row[:scope_ref], operation_id: operation_id, input_ref: operation[:input_ref],
                                         input_digest: input_digest || record[:digest], action: operation[:action], task_context: task_context)
             reject!(reason: result[:reason]) unless result[:success]

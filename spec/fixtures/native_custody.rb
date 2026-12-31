@@ -66,13 +66,16 @@ module DeveloperCustodyFixture
   end
 
   def prepare_assignment(saved:, task_context: context, **)
-    row = Legion::Data::Model::Developer::DeveloperRequest.reopen(invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest],
-                                                                  task_context: task_context)
+    row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.reopen(
+      invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest],
+      task_context: task_context
+    )
     assignment = { schema: 1, project_ref: 'project-1', request_ref: 'request-1', request_revision: 1, request_digest: saved[:request_digest],
                    scope_ref: 'scope-1', operation_id: 'observe-1', action: 'observe', destination: operation[:destination], output_scope: 'scope-1',
                    outputs: operation[:outputs], effect_receipt_ref: 'effect-8', next_stage: 'grade', construction_policy: 'independently_assessed' }
     bytes = schema.bytes(value: assignment)
-    Legion::Data::Model::Developer::DeveloperMaterial.commit(request: row, reference: 'input-1', role: 'assignment', bytes: bytes, task_context: task_context)
+    Legion::Extensions::Developer::Data::Model::DeveloperMaterial.commit(request: row, reference: 'input-1', role: 'assignment', bytes: bytes,
+                                                                         task_context: task_context)
     [assignment, schema.digest(bytes: bytes)]
   end
 
@@ -109,16 +112,20 @@ module DeveloperCustodyFixture
                                                                                   task_context: context)).to include(reason: :request_revision_ambiguous)
     expect(save_request(value: second.merge(context: 'conflict'), expected_revision: 1)).to include(reason: :request_conflict)
     verify_saved_revisions(records: saved)
-    reopened = Legion::Data::Model::Developer::DeveloperRequest.reopen(invocation_ref: revision_two[:invocation_ref],
-                                                                       invocation_digest: revision_two[:invocation_digest], task_context: context)
+    reopened = Legion::Extensions::Developer::Data::Model::DeveloperRequest.reopen(
+      invocation_ref: revision_two[:invocation_ref],
+      invocation_digest: revision_two[:invocation_digest], task_context: context
+    )
     expect(reopened.request).to eq(second)
     expect(reopened[:invocation_association]).to be_nil
   end
 
   def verify_saved_revisions(records:, **)
     records.each do |result, task_context, bytes|
-      row = Legion::Data::Model::Developer::DeveloperRequest.reopen(invocation_ref: result[:invocation_ref], invocation_digest: result[:invocation_digest],
-                                                                    task_context: task_context)
+      row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.reopen(
+        invocation_ref: result[:invocation_ref], invocation_digest: result[:invocation_digest],
+        task_context: task_context
+      )
       expect(row.request[:request_revision]).to eq(1)
       bound = task_context.merge(entry_binding: { tenant_id: task_context[:tenant_id], request_revision: 1, request_digest: result[:request_digest],
 scope_ref: 'scope-1' })
@@ -208,7 +215,7 @@ scope_ref: 'scope-1' })
      request.merge(permitted_edits: %w[lib/a lib/a/b].map { |path| { path: path, action: 'create', expected_absence: true } })].each do |value|
       expect(save_request(value: value)[:success]).to be false
     end
-    expect(Legion::Data::Model::Developer::DeveloperRequest.count).to eq(0)
+    expect(Legion::Extensions::Developer::Data::Model::DeveloperRequest.count).to eq(0)
     verify_invalid_effect_and_material
     verify_unavailable_storage
   end
@@ -247,10 +254,10 @@ scope_ref: 'scope-1' })
       expect(Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1',
                                                                            task_context: context)).to include(reason: :custody_unavailable)
     end
-    allow(Legion::Data::Model::Developer::DeveloperRequest).to receive(:where).and_raise(Sequel::DatabaseError, 'storage unavailable')
+    allow(Legion::Extensions::Developer::Data::Model::DeveloperRequest).to receive(:where).and_raise(Sequel::DatabaseError, 'storage unavailable')
     expect(Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1',
                                                                          task_context: context)).to eq(success: false, reason: :custody_unavailable)
-    allow(Legion::Data::Model::Developer::DeveloperRequest).to receive(:where).and_raise(NoMethodError, 'programming error')
+    allow(Legion::Extensions::Developer::Data::Model::DeveloperRequest).to receive(:where).and_raise(NoMethodError, 'programming error')
     expect do
       Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1',
                                                                     task_context: context)
@@ -285,7 +292,7 @@ scope_ref: 'scope-1' })
     results = threads.map(&:value)
     expect(results.first).to include(success: true, generation: 1)
     expect(results.uniq.size).to eq(1)
-    expect(Legion::Data::Model::Developer::DeveloperEffect.count).to eq(1)
+    expect(Legion::Extensions::Developer::Data::Model::DeveloperEffect.count).to eq(1)
   end
 
   def active_binding(**)
@@ -314,7 +321,7 @@ scope_ref: 'scope-1' })
     encoded = schema.bytes(value: winner)
     digest = schema.digest(bytes: encoded)
     inserted = false
-    model = Legion::Data::Model::Developer::DeveloperEffect
+    model = Legion::Extensions::Developer::Data::Model::DeveloperEffect
 
     # Inject competing evidence at the conditional-write boundary.
     # The original conditional SQL still executes against the real test Data store.
@@ -381,13 +388,13 @@ scope_ref: 'scope-1' })
     end
     result = save_request(value: request.merge(materials: declarations), initial_materials: materials)
     expect(result).to include(success: false, reason: :material_conflict)
-    row = Legion::Data::Model::Developer::DeveloperRequest.resolve_record(project_ref: 'project-1', request_ref: 'request-1', task_context: context)
-    first = Legion::Data::Model::Developer::DeveloperMaterial.read_record(request_id: row[:id], scope_ref: row[:scope_ref], reference: 'source-1',
-                                                                          task_context: context)
+    row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.resolve_record(project_ref: 'project-1', request_ref: 'request-1', task_context: context)
+    first = Legion::Extensions::Developer::Data::Model::DeveloperMaterial.read_record(request_id: row[:id], scope_ref: row[:scope_ref], reference: 'source-1',
+                                                                                      task_context: context)
     expect(first[:material]).to eq(materials.first[:bytes])
     expect do
-      Legion::Data::Model::Developer::DeveloperMaterial.read_record(request_id: row[:id], scope_ref: row[:scope_ref], reference: 'source-2',
-                                                                    task_context: context)
+      Legion::Extensions::Developer::Data::Model::DeveloperMaterial.read_record(request_id: row[:id], scope_ref: row[:scope_ref], reference: 'source-2',
+                                                                                task_context: context)
     end.to raise_error(Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid, 'unavailable_material')
   end
 

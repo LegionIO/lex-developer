@@ -33,8 +33,29 @@ publish work or schedule a successor. The existing work-item runners remain avai
 Version 0.1.3 also recovers the identical stored effect winner after a lost conditional
 update, preserving its original receipt and generation.
 
+Version 0.1.7 follows the established extension Data namespace and inherited native
+model discovery, without a singleton `models_class` override. Direct Ruby references
+from published 0.1.4 and the prior 0.1.6 candidate must be updated:
+
+| Before | From 0.1.7 |
+|---|---|
+| `Legion::Data::Model::Developer::DeveloperRequest` | `Legion::Extensions::Developer::Data::Model::DeveloperRequest` |
+| `Legion::Data::Model::Developer::DeveloperMaterial` | `Legion::Extensions::Developer::Data::Model::DeveloperMaterial` |
+| `Legion::Data::Model::Developer::DeveloperEffect` | `Legion::Extensions::Developer::Data::Model::DeveloperEffect` |
+
+No compatibility aliases are installed. Model files now match their existing static
+class names: `data/models/developer_request.rb`, `developer_material.rb` and
+`developer_effect.rb`, replacing `request.rb`, `material.rb` and `effect.rb`. Update
+individual model require paths if used; ordinary native discovery requires no change.
+The standard consumer API remains
+`Legion::Extensions::Developer::Helpers::ProjectRequest`, with unchanged method
+signatures, result fields and native `reopen` arguments. The same static class names
+continue to infer the existing `developer_*` tables. Schema001, IDs, associations,
+store selection and persisted bytes are unchanged; no data migration accompanies
+this Ruby namespace and file-path correction.
+
 Native extension Data discovery applies migration 001 and loads the named
-`Legion::Data::Model::Developer::{DeveloperRequest,DeveloperMaterial,DeveloperEffect}` models. Keep its additive
+`Legion::Extensions::Developer::Data::Model::{DeveloperRequest,DeveloperMaterial,DeveloperEffect}` models. Keep its additive
 tables when reversing a package upgrade. Custody is disabled by default:
 
 ```ruby
@@ -83,7 +104,7 @@ task_context: nil, initial_materials: [], **)`. Initial revision 1 expects `nil`
 each successor revision expects its immediate predecessor. The result includes
 the exact `request_revision`, `request_digest`, `scope_ref`, and native Request-row
 `invocation_ref`/`invocation_digest`. Reopen that row with
-`Legion::Data::Model::Developer::DeveloperRequest.reopen(invocation_ref:, invocation_digest:,
+`Legion::Extensions::Developer::Data::Model::DeveloperRequest.reopen(invocation_ref:, invocation_digest:,
 task_context:)`. Native task admission is a separate later integration.
 
 Optional source manifests declare schema, positive revision, ordered entries
