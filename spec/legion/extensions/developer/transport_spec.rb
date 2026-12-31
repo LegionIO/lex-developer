@@ -38,6 +38,8 @@ RSpec.describe Legion::Extensions::Developer::Transport do
     {
       'lex.developer.runners.developer.implement'            => 'lex.developer.runners.developer',
       'lex.developer.runners.developer.incorporate_feedback' => 'lex.developer.runners.feedback',
+      'lex.developer.runners.feedback.incorporate_feedback'  => 'lex.developer.runners.feedback',
+      'lex.developer.runners.feedback.other'                 => 'lex.developer.runners.feedback',
       'lex.developer.runners.ship.finalize'                  => 'lex.developer.runners.ship',
       'lex.developer.runners.ship.other'                     => 'lex.developer.runners.ship'
     }.each do |key, queue|

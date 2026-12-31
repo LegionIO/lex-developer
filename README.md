@@ -4,7 +4,8 @@ Fleet Pipeline stage 3: code generation and PR creation. Receives a planned work
 
 The durable `lex.developer` topic exchange routes `lex.developer.runners.developer.implement`
 to the Developer queue, `lex.developer.runners.developer.incorporate_feedback` to the
-Feedback queue, and `lex.developer.runners.ship.#` to the Ship queue. Version 0.1.4
+Feedback queue, and `lex.developer.runners.ship.#` to the Ship queue. The existing
+`lex.developer.runners.feedback.#` route also continues to reach Feedback. Version 0.1.4
 declares those bindings explicitly through the native extension transport and preserves
 the generated `lex.developer.dlx` fanout exchange without replacing broker resources.
 

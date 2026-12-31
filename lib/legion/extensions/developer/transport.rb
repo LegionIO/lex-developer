@@ -12,6 +12,7 @@ module Legion
           [
             { from: 'developer', to: 'developer', routing_key: 'lex.developer.runners.developer.implement' },
             { from: 'developer', to: 'feedback', routing_key: 'lex.developer.runners.developer.incorporate_feedback' },
+            { from: 'developer', to: 'feedback', routing_key: 'lex.developer.runners.feedback.#' },
             { from: 'developer', to: 'ship', routing_key: 'lex.developer.runners.ship.#' }
           ]
         end

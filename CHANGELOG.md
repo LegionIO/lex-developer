@@ -4,7 +4,7 @@
 
 ### Fixed
 - Preserve the native fanout dead-letter exchange while keeping the Developer exchange topic-based.
-- Declare distinct implementation, feedback and shipping queue bindings through the native extension transport hook.
+- Declare distinct implementation, feedback and shipping queue bindings through the native extension transport hook, preserving the existing feedback runner route.
 
 ## [0.1.3] - 2026-12-30
 
