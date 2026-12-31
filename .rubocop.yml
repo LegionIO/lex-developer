@@ -1,6 +1,14 @@
 inherit_gem:
   rubocop-legion: config/lex.yml
 
+inherit_mode:
+  merge:
+    - Exclude
+
+AllCops:
+  Exclude:
+    - '.ci-dependencies/**/*'
+
 Legion/Extension/RunnerReturnHash:
   Enabled: false
 

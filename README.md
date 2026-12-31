@@ -116,13 +116,22 @@ before a successor assignment; after interruption, reuse both commitments.
 
 Materializes the target repo into a worktree, generates code via LLM, applies file changes, commits, pushes, and opens a draft PR.
 
+Version 0.1.5 requires native Exec 0.1.26 and GitHub 0.3.19. Supply the independent
+`repo_url` consistently with `repo.owner` and `repo.name`. An existing
+`pipeline.branch_name` reuses its configured workspace. Native checkout observations
+verify the branch and repository; a cached branch label is never a filesystem path.
+Publication uses the actual matching registered push remote. Missing or ambiguous
+repository identity holds the operation before generation.
+
 ```ruby
 result = Legion::Extensions::Developer::Runners::Developer.implement(
   work_item: {
     work_item_id: 'uuid-001',
-    source_ref:   'LegionIO/lex-exec#42',
+    repo_url:     'https://github.com/example/ruby.git',
+    branch:       'fleet/fix-ruby-42',
+    source_ref:   'example/ruby#42',
     title:        'Fix sandbox timeout on macOS',
-    repo:         { owner: 'LegionIO', name: 'lex-exec', default_branch: 'main', language: 'ruby' },
+    repo:         { owner: 'example', name: 'ruby', default_branch: 'main', language: 'ruby' },
     config: {
       estimated_difficulty: 0.5,
       implementation: { max_iterations: 5 },
@@ -144,10 +153,39 @@ result = Legion::Extensions::Developer::Runners::Developer.implement(
 
 result[:success]                              # => true
 result[:work_item][:pipeline][:stage]         # => 'implemented'
-result[:work_item][:pipeline][:branch_name]   # => 'fleet/fix-lex-exec-42'
+result[:work_item][:pipeline][:branch_name]   # => 'fleet/fix-ruby-42'
 result[:work_item][:pipeline][:pr_number]     # => 99
 result[:work_item][:pipeline][:changes]       # => ['lib/sandbox.rb', 'spec/sandbox_spec.rb']
 ```
+
+For source-bound verification, optionally include `work_item[:verification_binding]`
+using the existing native Exec binding keys:
+
+| Fields | Project-owned input |
+|---|---|
+| `project_ref`, `scope_ref`, `operation_id` | Existing project and verification identity. |
+| `implementation_ref` | Full pinned baseline commit. |
+| `manifest`, `source_set_digest` | Complete intended baseline material, including unchanged paths and project check sources, in native `SourceManifest` form. |
+| `check_contract_ref`, `check_contract_digest`, `check_contract` | Independently supplied check commitment and exact JSON bytes. The native contract declares complete RSpec example IDs and RuboCop paths. |
+
+Developer preserves the input, project references and check bytes. Its returned work
+item carries a distinct derived binding with exact authored material and the observed
+resulting commit, plus the immutable original `base_ref`. Validator receives that same
+work item through the ordinary result path. Existing unbound authoring remains available
+without creating a verification binding.
+
+Native per-file receipts verify original-content expectations and final bytes. A failed
+write/add/commit preserves existing partial material for reconciliation. An uncertain
+push or PR observation returns a held work item; keep that result and reconcile the
+actual effect before resubmission. Developer performs no automatic rollback over
+uncertain or concurrently changed state. Workspace approval and exclusive custody
+remain the caller's existing responsibility. PR observation records association with
+the produced head; Validator owns the requested validation decision.
+
+The controlled integration fixture exercises real temporary Git history, native writes,
+source commitments and the actual Developer-to-Validator handoff. HTTP, model output,
+outbound push and project-child execution are controlled test boundaries. It provides
+no live project, provider, publication, deployment or exactly-once delivery evidence.
 
 The thinking budget scales with attempt number: 16K tokens on attempt 0, doubling each round up to 64K.
 

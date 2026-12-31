@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.5] - 2026-12-31
+
+### Fixed
+- Preserve native add, commit, push and pull-request outcomes; hold uncertain publication instead of repeating authoring.
+- Use the actual owned workspace and verified registered repository destination, with bounded native writes and readback.
+- Derive optional candidate verification bindings from pinned project material and the resulting commit while retaining independent project checks.
+- Extract pull-request identity from the native GitHub response envelope and reobserve reused PRs against the actual produced head.
+
 ## [0.1.4] - 2026-12-31
 
 ### Fixed

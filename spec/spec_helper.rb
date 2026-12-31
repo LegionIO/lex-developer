@@ -12,6 +12,7 @@ require 'legion/data/helper'
 require 'legion/settings'
 require 'legion/settings/helper'
 require 'legion/transport'
+require 'legion/llm'
 
 # Stub Legion::Extensions::Helpers::Lex when running standalone
 unless defined?(Legion::Extensions::Helpers::Lex)
@@ -76,97 +77,52 @@ module Legion
   end
 end
 
-# Stub Legion::LLM for testing
-module Legion
-  module LLM
-    module Prompt
-      class Response < Hash
-        def message = slice(:content)
-        def routing = slice(:model, :provider)
-      end
+# Control the model boundary without redefining a native core namespace.
+module DeveloperModelFixture
+  Reply = Struct.new(:message, :routing, keyword_init: true)
+  CONTENT = <<~RESPONSE
+    I'll fix the sandbox timeout issue.
 
-      def self.dispatch(_prompt, **)
-        Legion::LLM::Prompt::Response[
-          content:  <<~RESPONSE,
-            I'll fix the sandbox timeout issue.
+    ```ruby
+    # file: lib/sandbox.rb
+    # frozen_string_literal: true
 
-            ```ruby
-            # file: lib/sandbox.rb
-            def timeout
-              @timeout || 60
-            end
-            ```
-
-            ```ruby
-            # file: spec/sandbox_spec.rb
-            RSpec.describe Sandbox do
-              it 'defaults to 60 second timeout' do
-                expect(subject.timeout).to eq(60)
-              end
-            end
-            ```
-          RESPONSE
-          model:    'stub',
-          provider: 'stub'
-        ]
+    class Sandbox
+      def timeout
+        @timeout || 60
       end
     end
+    ```
+
+    ```ruby
+    # file: spec/sandbox_spec.rb
+    # frozen_string_literal: true
+
+    require_relative '../lib/sandbox'
+
+    RSpec.describe Sandbox do
+      it 'defaults to 60 second timeout' do
+        expect(described_class.new.timeout).to eq(60)
+      end
+    end
+    ```
+  RESPONSE
+
+  def synthetic_model_reply
+    DeveloperModelFixture::Reply.new(message: { content: DeveloperModelFixture::CONTENT.dup }, routing: { model: 'stub', provider: 'stub' })
   end
 end
 
-# Stub production dependencies not available in standalone tests
-module Exec
-  module Helpers
-    module RepoMaterializer
-      def self.materialize(work_item:, **)
-        branch = "fleet/fix-#{work_item.dig(:repo, :name).to_s.gsub(/[^a-zA-Z0-9_-]/, '-')}-#{work_item[:source_ref].to_s.scan(/\d+/).last}"
-        worktree_path = File.join(Dir.home, '.legionio', 'fleet', 'worktrees', work_item[:work_item_id].to_s)
-        Legion::Cache.set("fleet:worktree:#{work_item[:work_item_id]}", branch)
-        { success: true, branch: branch, worktree_path: worktree_path, repo_path: worktree_path }
-      end
-    end
-
-    module VerifiedWrite
-      def self.write(**)
-        # No-op in tests
-        true
-      end
-    end
-
-    module Worktree
-      def self.remove(**)
-        # No-op in tests
-        true
-      end
-    end
-  end
-
-  module Runners
-    module Git
-      def self.add(**)
-        true
-      end
-
-      def self.commit(**)
-        true
-      end
-
-      def self.push(**)
-        true
-      end
-    end
-  end
-end
+require 'legion/extensions/exec'
+require 'legion/extensions/github/client'
+require 'legion/extensions/github/runners/pull_requests'
+Legion::Extensions::Github::Runners::PullRequests.include(Legion::Extensions::Helpers::Lex)
 
 module Legion
   module Extensions
     module Github
       module Runners
         module PullRequests
-          def self.create_pull_request(owner:, repo:, **)
-            { number: 99, html_url: "https://github.com/#{owner}/#{repo}/pull/99" }
-          end
-
           def self.mark_pr_ready(**)
             true
           end
@@ -205,11 +161,17 @@ module Legion
 end
 
 require 'legion/extensions/developer'
+require_relative 'support/owned_project'
 
 RSpec.configure do |config|
+  config.include DeveloperModelFixture
   config.example_status_persistence_file_path = '.rspec_status'
   config.disable_monkey_patching!
   config.expect_with(:rspec) { |c| c.syntax = :expect }
 
-  config.before { Legion::Cache.clear }
+  config.before do
+    Legion::Cache.clear
+    allow(Legion::LLM::Prompt).to receive(:dispatch).and_return(synthetic_model_reply)
+    allow(Legion::Extensions::Exec::Helpers::Worktree).to receive(:remove).and_return(success: true)
+  end
 end
