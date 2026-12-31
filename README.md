@@ -197,6 +197,14 @@ Native candidate verification also checks checkout cleanliness after project che
 Projects with tracked mutable test outputs can remain unassessed; this release
 preserves those files and performs no automatic cleanup over them.
 
+The separate data-owner lifecycle fixture uses native shared-catalog migrations,
+model discovery and `Developer.build_data` against one owned synthetic SQLite file.
+After explicit schema bootstrap, a fresh ordinary-agent process reopens two tenants'
+request revisions, binary material and synthetic effect receipts by the exact committed
+identities. Both starts retain disabled custody; enabling occurs only inside scoped
+test overlays. This adds local lifecycle coverage and performs no configured live-store
+read, automatic activation or deployed persistence acceptance.
+
 The thinking budget scales with attempt number: 16K tokens on attempt 0, doubling each round up to 64K.
 
 #### `incorporate_feedback(work_item:, **)`
