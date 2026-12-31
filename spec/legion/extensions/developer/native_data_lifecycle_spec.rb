@@ -8,7 +8,7 @@ require 'tmpdir'
 RSpec.describe 'native Developer data-owner lifecycle' do
   it 'reopens the same synthetic native records after process restart without activating disabled custody' do
     fixture = File.expand_path('../../../fixtures/native_data_lifecycle.rb', __dir__)
-    Dir.mktmpdir('developer-native-owner-', File.expand_path('../../../../tmp', __dir__)) do |directory|
+    Dir.mktmpdir('developer-native-owner-') do |directory|
       database = File.join(directory, 'owner.sqlite3')
       identities = File.join(directory, 'committed-identities.json')
       [%w[write synthetic-records-committed], %w[read native-owner-reopened]].each do |phase, expected|

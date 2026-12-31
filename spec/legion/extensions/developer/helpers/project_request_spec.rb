@@ -52,7 +52,7 @@ RSpec.describe Legion::Extensions::Developer::Helpers::ProjectRequest do
 
   def run_native_custody_scenario(description:, **)
     fixture = File.expand_path('../../../../fixtures/native_custody.rb', __dir__)
-    Dir.mktmpdir('developer-custody-', File.expand_path('../../../../../tmp', __dir__)) do |directory|
+    Dir.mktmpdir('developer-custody-') do |directory|
       env = { 'LEGION_MODE' => 'infra', 'LEGION_DNS_BOOTSTRAP' => 'false', 'LEGION_SETTINGS_DIRS' => directory }
       out, error, status = Open3.capture3(env, RbConfig.ruby, '-rbundler/setup', fixture, description, directory, chdir: directory)
       expect(status).to be_success, "#{error}\n#{out}"
