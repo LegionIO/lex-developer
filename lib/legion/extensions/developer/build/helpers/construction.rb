@@ -1,0 +1,334 @@
+# frozen_string_literal: true
+
+require 'digest/sha2'
+
+module Legion
+  module Extensions
+    module Developer
+      module Build
+        module Helpers
+          class Construction
+            include Legion::Extensions::Helpers::Lex
+
+            def initialize(scope_ref:, operation_id:, input_ref:, input_digest:, proposal: nil, **)
+              @arguments = { scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest }
+              @proposal = proposal
+            end
+
+            def construct(**)
+              return unavailable(reason: :workflow_unavailable) unless Legion::Extensions::Developer::Build.enabled?
+
+              @task_context = Thread.current[:legion_context] || {}
+              @owner = Legion::Extensions::Developer::Helpers::ProjectRequest
+              resolve_operation
+              @prior = @owner.effect(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], task_context: @task_context)
+              @owner.reject!(reason: @prior[:reason]) unless @prior[:success]
+              acknowledgement = @prior[:state] == :absent ? publish_candidate : recover_acknowledgement
+              validate_acknowledgement(acknowledgement: acknowledgement)
+              submit_candidate_effect(acknowledgement: acknowledgement) unless @prior[:state] == :completed
+              candidate = read_candidate(acknowledgement: acknowledgement)
+              complete_candidate_effect(acknowledgement: acknowledgement) unless @prior[:state] == :completed
+              selection = commit_terminal_selection(acknowledgement: acknowledgement)
+              result = completed(candidate: candidate, acknowledgement: acknowledgement, selection: selection)
+              successor = commit_next(acknowledgement: acknowledgement, selection: selection)
+              if successor&.key?(:reason)
+                result[:reason] = successor[:reason]
+              elsif successor
+                result[:next] = successor
+              end
+              result
+            rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e
+              handle_exception(e, level: :warn, operation: :developer_construction)
+              unavailable(reason: e.reason)
+            rescue Legion::JSON::ParseError => e
+              handle_exception(e, level: :warn, operation: :developer_construction)
+              unavailable(reason: :invalid_proposal)
+            end
+
+            def resolve_operation(**)
+              resolved = @owner.resolve_assignment(
+                scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], input_ref: @arguments[:input_ref],
+                input_digest: @arguments[:input_digest], action: 'construct', task_context: @task_context
+              )
+              @owner.reject!(reason: resolved[:reason]) unless resolved[:success]
+              @assignment = resolved.fetch(:assignment)
+              @slot = @assignment.dig(:outputs, :candidate)
+              @owner.reject!(reason: :candidate_contract_unavailable) unless @slot.is_a?(Hash) && @slot[:role] == 'candidate'
+              @request_result = @owner.resolve_request(project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
+                                                       task_context: @task_context)
+              @owner.reject!(reason: @request_result[:reason]) unless @request_result[:success]
+              @request = @request_result[:request]
+              @source_manifest = @request[:source_manifest]
+              @owner.reject!(reason: :source_contract_unavailable) unless @source_manifest.is_a?(Hash) && @source_manifest[:entries].is_a?(Array)
+              @sources = declared_sources
+              @inspection = Legion::Extensions::Developer::Build::Helpers::RubyAdapter.inspect_project(
+                assignment: @assignment, sources: @sources
+              )
+              @owner.reject!(reason: @inspection[:reason] || :unsupported_project) unless @inspection[:success]
+            end
+
+            def declared_sources(**)
+              @source_manifest[:entries].to_h do |entry|
+                material = @owner.read_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id],
+                                                reference: entry[:material_ref], digest: entry[:sha256], role: entry[:role], task_context: @task_context)
+                @owner.reject!(reason: material[:reason]) unless material[:success]
+                @owner.reject!(reason: :digest_mismatch) unless material[:material].bytesize == entry[:byte_length] &&
+                                                                Digest::SHA256.hexdigest(material[:material]) == entry[:sha256]
+                [entry[:path], material[:material]]
+              end
+            end
+
+            def publish_candidate(**)
+              admission = @owner.commit_effect(
+                scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], input_digest: @arguments[:input_digest],
+                expected_state: :absent, state: :admitted, payload: evidence(acknowledgement: nil), task_context: @task_context
+              )
+              admission.tap do
+                @owner.reject!(reason: admission[:reason]) unless admission[:success]
+                @prior = admission
+              end
+              constructed = construct_candidate
+              @candidate_bytes = Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: constructed)
+              @owner.commit_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'candidate',
+                                     bytes: @candidate_bytes, expected_absence: @slot[:expected_absence], task_context: @task_context)
+            end
+
+            def construct_candidate(**)
+              proposal = @proposal || authored_proposal
+              applied = Legion::Extensions::Developer::Build::Helpers::RubyAdapter.apply(
+                assignment: @assignment, sources: @sources, proposal: proposal
+              )
+              @owner.reject!(reason: applied[:reason] || :construction_unavailable) unless applied[:success]
+              {
+                schema: 1, claim: 'project_candidate', project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
+                request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref],
+                operation_id: @arguments[:operation_id], source_set_digest: @source_manifest[:source_set_digest],
+                sources: applied[:sources], manifest: applied[:manifest], diff: applied[:diff], affected_paths: applied[:affected_paths]
+              }
+            end
+
+            def authored_proposal(**)
+              context = Legion::Extensions::Developer::Build::Helpers::RubyAdapter.context(assignment: @assignment, sources: @sources)
+              @owner.reject!(reason: context[:reason] || :unsupported_project) unless context[:success]
+              response = Legion::Extensions::Developer::Build::Helpers::Authoring.generate(
+                work_item: { title: @request[:title], plan: @request[:plan] }, context: context,
+                policy: { legal_edits: @request.fetch(:permitted_edits, []), strategy: @request.fetch(:strategy, {}),
+                          thinking: { budget_tokens: Legion::Extensions::Developer::Helpers::PromptBuilder.base_thinking_budget } }
+              )
+              @owner.reject!(reason: response[:reason] || :authoring_unavailable) unless response[:success]
+              parsed = Legion::Extensions::Developer::Helpers::ChangeParser.parse_proposal(content: response[:content], format: 'whole_file')
+              @owner.reject!(reason: parsed[:reason]) unless parsed[:success]
+              parsed[:proposal]
+            end
+
+            def recover_acknowledgement(**)
+              @owner.reject!(reason: :effect_state_unavailable) unless %i[admitted submitted uncertain completed].include?(@prior[:state])
+              receipt = @prior[:receipt]
+              return receipt[:payload][:observed_result] if receipt
+
+              material = @owner.read_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], reference: @slot[:reference],
+                                              digest: nil, role: 'candidate', task_context: @task_context)
+              @owner.reject!(reason: material[:reason] || :candidate_publication_uncertain) unless material[:success]
+              material.slice(:success, :reference, :digest, :byte_length)
+            end
+
+            def validate_acknowledgement(acknowledgement:, **)
+              @owner.reject!(reason: acknowledgement[:reason] || :candidate_publication_uncertain) unless acknowledgement[:success] == true
+              valid = acknowledgement[:reference] == @slot[:reference] && acknowledgement[:digest].is_a?(String) &&
+                      acknowledgement[:digest].match?(/\A[0-9a-f]{64}\z/) && acknowledgement[:byte_length].is_a?(Integer)
+              @owner.reject!(reason: :effect_conflict) unless valid
+            end
+
+            def submit_candidate_effect(acknowledgement:, **)
+              return if @prior[:state] == :submitted
+
+              change_effect(state: :submitted, acknowledgement: acknowledgement)
+            end
+
+            def complete_candidate_effect(acknowledgement:, **)
+              change_effect(state: :completed, acknowledgement: acknowledgement)
+              receipt = @prior[:receipt]
+              @owner.reject!(reason: :effect_conflict) unless receipt&.dig(:payload, :observed_result) == acknowledgement
+            end
+
+            def change_effect(state:, acknowledgement:, **)
+              changed = @owner.commit_effect(
+                scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], input_digest: @arguments[:input_digest],
+                expected_state: @prior[:state], state: state, payload: evidence(acknowledgement: acknowledgement),
+                expected_generation: @prior[:generation], expected_receipt_digest: @prior[:transition_digest], task_context: @task_context
+              )
+              @owner.reject!(reason: changed[:reason]) unless changed[:success]
+              @prior = changed
+            end
+
+            def evidence(acknowledgement:, **)
+              {
+                schema: 1, action: @assignment[:action], destination: @assignment[:destination],
+                request: { tenant_id: @task_context[:tenant_id], project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
+                           request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest] },
+                input: { reference: @arguments[:input_ref], digest: @arguments[:input_digest] },
+                effect: { kind: 'material', identity: acknowledgement&.dig(:reference), task_id: @task_context[:task_id],
+                          root_task_id: @task_context[:master_id] || @task_context[:task_id] },
+                observed_result: acknowledgement ? acknowledgement.slice(:success, :reference, :digest, :byte_length) : {}
+              }
+            end
+
+            def read_candidate(acknowledgement:, **)
+              material = @owner.read_material(
+                scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], reference: acknowledgement[:reference],
+                digest: acknowledgement[:digest], role: 'candidate', task_context: @task_context
+              )
+              @owner.reject!(reason: material[:reason]) unless material[:success]
+              bytes = material[:material]
+              @owner.reject!(reason: :digest_mismatch) unless bytes.bytesize == acknowledgement[:byte_length] &&
+                                                              Digest::SHA256.hexdigest(bytes) == acknowledgement[:digest]
+              @owner.reject!(reason: :digest_mismatch) if @candidate_bytes && bytes.b != @candidate_bytes.b
+              candidate = Legion::Extensions::Developer::Helpers::ProjectSchema.json_load(bytes)
+              @owner.reject!(reason: :effect_conflict) unless candidate.is_a?(Hash) && candidate[:claim] == 'project_candidate' &&
+                                                              candidate[:operation_id] == @arguments[:operation_id]
+              candidate
+            end
+
+            def commit_terminal_selection(acknowledgement:, **)
+              slot = @assignment.dig(:outputs, :terminal_selection)
+              selection = @assignment[:terminal_selection]
+              return if slot.nil? && selection.nil?
+              unless valid_terminal_slot?(slot: slot) && valid_terminal_selection?(selection: selection)
+                return { reason: :terminal_selection_contract_unavailable }
+              end
+
+              document = terminal_selection_document(selection: selection, acknowledgement: acknowledgement)
+              bytes = Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: document)
+              committed = @owner.commit_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'terminal_selection',
+                                                 bytes: bytes, expected_absence: slot[:expected_absence], task_context: @task_context)
+              return { reason: committed[:reason] || :terminal_selection_unavailable } unless committed[:success]
+              return { reason: :digest_mismatch } unless committed[:reference] == slot[:reference] && committed[:digest] == Digest::SHA256.hexdigest(bytes)
+
+              { selection: selection, reference: committed[:reference], digest: committed[:digest] }
+            end
+
+            def valid_terminal_slot?(slot:, **)
+              slot.is_a?(Hash) && slot[:role] == 'terminal_selection' && slot[:expected_absence] == true
+            end
+
+            def valid_terminal_selection?(selection:, **)
+              return false unless selection.is_a?(Hash) && %w[factory_receipt results].include?(selection[:target]) &&
+                                  selection[:next_stage].is_a?(String) && selection[:next_stage] == @assignment[:next_stage]
+
+              optional_reference_pairs?(selection: selection, keys: %i[assessment_ref assessment_digest]) &&
+                optional_reference_pairs?(selection: selection, keys: %i[project_report_ref project_report_digest])
+            end
+
+            def optional_reference_pairs?(selection:, keys:, **)
+              values = keys.map { |key| selection[key] }
+              values.all?(&:nil?) || (values.all? { |value| value.is_a?(String) && !value.empty? } &&
+                values.last.match?(/\A[0-9a-f]{64}\z/))
+            end
+
+            def terminal_selection_document(selection:, acknowledgement:, **)
+              document = {
+                schema: 1, claim: 'terminal_selection', project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
+                request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref],
+                construction_policy: @assignment[:construction_policy], candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest],
+                target: selection[:target], next_stage: selection[:next_stage]
+              }
+              document.merge!(selection.slice(:assessment_ref, :assessment_digest, :project_report_ref, :project_report_digest).compact)
+              document
+            end
+
+            def completed(candidate:, acknowledgement:, selection:, **)
+              @arguments.merge(success: true, status: 'task.completed', outcome: :constructed,
+                               candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest], effect: @prior[:receipt],
+                               affected_paths: candidate[:affected_paths]).merge(terminal_selection_projection(selection: selection))
+            end
+
+            def terminal_selection_projection(selection:, **)
+              return {} unless selection && !selection[:reason]
+
+              {
+                terminal_selection: selection[:selection][:target], terminal_selection_ref: selection[:reference],
+                terminal_selection_digest: selection[:digest]
+              }
+            end
+
+            def commit_next(acknowledgement:, selection:, **)
+              return selection if selection&.key?(:reason)
+
+              stage = selection ? selection.dig(:selection, :next_stage) : @assignment[:next_stage]
+              slot = @assignment.dig(:outputs, :next_input)
+              return if stage.nil? && slot.nil?
+
+              next_operation = declared_next_operation(stage: stage, slot: slot)
+              return next_operation if next_operation[:reason]
+
+              projection = native_next_assignment(next_operation: next_operation)
+              return projection if projection[:reason]
+
+              commit_next_input(stage: stage, slot: slot, next_operation: next_operation, acknowledgement: acknowledgement, selection: selection)
+            end
+
+            def declared_next_operation(stage:, slot:, **)
+              return { reason: :invalid_manifest } unless stage.is_a?(String) && stage != @arguments[:operation_id] &&
+                                                          slot.is_a?(Hash) && slot[:role] == 'assignment'
+
+              operation = @request.fetch(:operations)[stage.to_sym]
+              return { reason: :invalid_manifest } unless operation.is_a?(Hash) && operation[:input_ref] == slot[:reference]
+
+              operation
+            end
+
+            def native_next_assignment(next_operation:, **)
+              manager = next_manager
+              return { reason: :next_binding_unavailable } unless manager
+
+              projection = manager.next_assignment(task_id: @task_context[:task_id], function_id: next_operation.dig(:destination, :function_id))
+              return { reason: projection[:reason] || :next_binding_unavailable } unless projection[:success] == true
+              return { reason: :chain_binding_mismatch } unless projection[:task_id] == @task_context[:task_id] &&
+                                                                projection.dig(:relationship, :action_id) == next_operation.dig(:destination, :function_id)
+
+              projection
+            end
+
+            def commit_next_input(stage:, slot:, next_operation:, acknowledgement:, selection:, **)
+              receipt = @prior[:receipt]
+              assignment = next_operation.except(:input_ref, :materials).merge(
+                schema: 1, project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref], request_revision: @assignment[:request_revision],
+                request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref], operation_id: stage, output_scope: @arguments[:scope_ref],
+                predecessor_effect_ref: receipt[:reference], predecessor_effect_digest: receipt[:digest],
+                candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest]
+              )
+              if selection
+                assignment.merge!(terminal_selection_projection(selection: selection))
+                assignment.merge!(selection[:selection].slice(:assessment_ref, :assessment_digest, :project_report_ref, :project_report_digest).compact)
+              end
+              assignment[:construction_policy] = @request[:construction_policy] if @request[:request_kind] == 'construct'
+              bytes = Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: assignment)
+              committed = @owner.commit_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'assignment',
+                                                 bytes: bytes, expected_absence: slot[:expected_absence], task_context: @task_context)
+              return { reason: committed[:reason] || :next_input_unavailable } unless committed[:success]
+              return { reason: :digest_mismatch } unless committed[:reference] == slot[:reference] && committed[:digest] == Digest::SHA256.hexdigest(bytes)
+
+              { scope_ref: @arguments[:scope_ref], operation_id: stage, input_ref: committed[:reference], input_digest: committed[:digest] }
+            end
+
+            def next_manager(**)
+              specification = Gem.loaded_specs['lex-tasker'] || Gem::Specification.find_all_by_name('lex-tasker', '>= 0.4.19').max_by(&:version)
+              return unless specification && specification.version >= Gem::Version.new('0.4.19')
+
+              require 'legion/extensions/tasker/runners/task_manager'
+              manager = Legion::Extensions::Tasker::Runners::TaskManager
+              manager if manager.respond_to?(:next_assignment)
+            rescue LoadError => e
+              handle_exception(e, level: :warn, operation: :developer_next_assignment)
+              nil
+            end
+
+            def unavailable(reason:, **)
+              @arguments.merge(success: false, status: 'task.skipped', outcome: :unavailable, reason: reason)
+            end
+          end
+        end
+      end
+    end
+  end
+end

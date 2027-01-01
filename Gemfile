@@ -6,6 +6,7 @@ gemspec
 exec_companion = File.expand_path('.ci-dependencies/lex-exec', __dir__)
 github_companion = File.expand_path('.ci-dependencies/lex-github', __dir__)
 validator_companion = File.expand_path('.ci-dependencies/lex-validator', __dir__)
+gem 'lex-codegen', '>= 0.2.25'
 gem 'lex-exec', '>= 0.1.27', path: exec_companion if File.directory?(exec_companion)
 gem 'lex-github', '>= 0.3.19', path: github_companion if File.directory?(github_companion)
 

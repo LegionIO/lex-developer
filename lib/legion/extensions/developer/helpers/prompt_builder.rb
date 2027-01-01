@@ -75,6 +75,27 @@ module Legion
             PROMPT
           end
 
+          def build_construction_prompt(work_item:, context:, legal_edits:, strategy:, **)
+            <<~PROMPT
+              Construct the requested Ruby application artifact from declared source bytes only.
+
+              ## Task
+              #{format_plan(work_item[:plan])}
+
+              ## Declared Context
+              #{format_context(context)}
+
+              ## Allowed Edits
+              #{legal_edits.map { |edit| "- #{edit[:path]}: #{edit[:action]}" }.join("\n")}
+
+              ## Strategy
+              #{json_dump(strategy)}
+
+              Return one JSON object with exactly `format` and `edits`. Set `format` to `whole_file`.
+              Each edit must contain exactly `path`, `before`, and `after`; `before` must be the complete declared prior file bytes.
+            PROMPT
+          end
+
           def thinking_budget(attempt:, **)
             budget = base_thinking_budget * (2**attempt)
             [budget, max_thinking_budget].min

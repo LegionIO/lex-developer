@@ -64,4 +64,21 @@ RSpec.describe Legion::Extensions::Developer::Helpers::ChangeParser do
       expect(described_class.file_paths_only(changes: changes)).to eq(['lib/foo.rb', 'lib/bar.rb'])
     end
   end
+
+  describe '.parse_proposal' do
+    it 'accepts one explicit whole-file proposal' do
+      content = Legion::JSON.dump({ format: 'whole_file', edits: [{ path: 'lib/example.rb', before: 'old', after: 'new' }] })
+
+      result = described_class.parse_proposal(content: content, format: 'whole_file')
+
+      expect(result).to include(success: true, proposal: include(format: 'whole_file'))
+    end
+
+    it 'rejects duplicate proposal paths' do
+      content = Legion::JSON.dump({ format: 'whole_file', edits: [{ path: 'lib/example.rb', before: 'old', after: 'new' },
+                                                                  { path: 'lib/example.rb', before: 'other', after: 'next' }] })
+
+      expect(described_class.parse_proposal(content: content, format: 'whole_file')).to eq(success: false, reason: :duplicate_path)
+    end
+  end
 end

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.10] - 2027-01-01
+
+### Added
+- Add dormant Step04 Requests, Results, and Construction public contracts with explicit four-reference handoff shapes.
+- Reuse Codegen's declared whole-file, create/remove, method-body, and statement editors for Ruby construction proposals.
+
+### Changed
+- Keep construction and observation unavailable until their installed native workflow and custody binding are present; no task, effect, publication, or successor is fabricated while disabled.
+
 ## [0.1.9] - 2027-01-01
 
 ### Fixed
