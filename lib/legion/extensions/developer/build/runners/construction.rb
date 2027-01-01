@@ -23,6 +23,7 @@ module Legion
                          outputs: {
                            success: { type: :boolean }, status: { type: :string }, outcome: { type: :string },
                            candidate_ref: { type: :string, nullable: true }, candidate_digest: { type: :string, nullable: true },
+                           consumed_context_ref: { type: :string, nullable: true }, consumed_context_digest: { type: :string, nullable: true },
                            receipt_ref: { type: :string, nullable: true }, receipt_digest: { type: :string, nullable: true },
                            next: { type: :hash, nullable: true }, reason: { type: :string, nullable: true }
                          },

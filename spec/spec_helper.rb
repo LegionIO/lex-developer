@@ -18,7 +18,7 @@ require 'legion/llm'
 
 # Control the model boundary without redefining a native core namespace.
 module DeveloperModelFixture
-  Reply = Struct.new(:message, :routing, keyword_init: true)
+  Reply = Struct.new(:message, :routing, :audit, :request_id, keyword_init: true)
   CONTENT = <<~RESPONSE
     I'll fix the sandbox timeout issue.
 
@@ -48,7 +48,9 @@ module DeveloperModelFixture
   RESPONSE
 
   def synthetic_model_reply
-    DeveloperModelFixture::Reply.new(message: { content: DeveloperModelFixture::CONTENT.dup }, routing: { model: 'stub', provider: 'stub' })
+    DeveloperModelFixture::Reply.new(
+      message: { content: DeveloperModelFixture::CONTENT.dup }, routing: { model: 'stub', provider: 'stub' }, audit: {}, request_id: 'stub-request'
+    )
   end
 end
 

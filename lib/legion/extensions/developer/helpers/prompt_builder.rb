@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'digest/sha2'
+
 module Legion
   module Extensions
     module Developer
@@ -7,6 +9,15 @@ module Legion
         module PromptBuilder
           include Legion::Extensions::Helpers::Lex
           extend self
+
+          class ContextError < StandardError
+            attr_reader :reason
+
+            def initialize(reason)
+              @reason = reason
+              super(reason.to_s)
+            end
+          end
 
           def build_implementation_prompt(work_item:, context: nil, **)
             plan = work_item.dig(:pipeline, :plan) || {}
@@ -76,14 +87,25 @@ module Legion
           end
 
           def build_construction_prompt(work_item:, context:, legal_edits:, strategy:, **)
-            <<~PROMPT
-              Construct the requested Ruby application artifact from declared source bytes only.
+            document = construction_prompt_document(work_item: work_item, context: context, legal_edits: legal_edits, strategy: strategy)
+            raise ContextError, document[:reason] unless document[:success]
+
+            document[:prompt]
+          end
+
+          def construction_prompt_document(work_item:, context:, legal_edits:, strategy:, **)
+            rendered = context_document(context: context)
+            return rendered unless rendered[:success]
+
+            prefix = <<~PROMPT
+              Construct the requested application artifact from declared source bytes only.
 
               ## Task
               #{format_plan(work_item[:plan])}
 
               ## Declared Context
-              #{format_context(context)}
+            PROMPT
+            suffix = <<~PROMPT
 
               ## Allowed Edits
               #{legal_edits.map { |edit| "- #{edit[:path]}: #{edit[:action]}" }.join("\n")}
@@ -94,6 +116,15 @@ module Legion
               Return one JSON object with exactly `format` and `edits`. Set `format` to `whole_file`.
               Each edit must contain exactly `path`, `before`, and `after`; `before` must be the complete declared prior file bytes.
             PROMPT
+            prompt = prefix + rendered[:text] + suffix
+
+            {
+              success: true, prompt: prompt,
+              offered: {
+                sha256: Digest::SHA256.hexdigest(prompt), byte_length: prompt.bytesize,
+                ranges: rendered[:ranges].map { |range| range.merge(start: range[:start] + prefix.bytesize) }
+              }
+            }
           end
 
           def thinking_budget(attempt:, **)
@@ -116,12 +147,59 @@ module Legion
           end
 
           def format_context(context)
-            return '' if context.nil? || context.empty?
+            rendered = context_document(context: context)
+            raise ContextError, rendered[:reason] unless rendered[:success]
+
+            rendered[:text]
+          end
+
+          def context_document(context:, **)
+            return { success: true, text: '', ranges: [] } if context.nil? || context == {}
+            return { success: false, reason: :invalid_context } unless context.is_a?(Hash)
 
             parts = []
             parts << "## Repository Documentation\n#{context[:docs]}" if context[:docs]
             parts << "## File Tree\n#{Array(context[:file_tree]).join("\n")}" if context[:file_tree]
-            parts.join("\n\n")
+            baseline = parts.join("\n\n")
+            return { success: true, text: baseline, ranges: [] } unless context.key?(:relevant_files)
+            return { success: true, text: baseline, ranges: [] } if context[:relevant_files].nil?
+            return { success: false, reason: :invalid_context } unless context[:relevant_files].is_a?(Array)
+            return { success: true, text: baseline, ranges: [] } if context[:relevant_files].empty?
+
+            relevant_files_document(baseline: baseline, files: context[:relevant_files])
+          end
+
+          def relevant_files_document(baseline:, files:, **)
+            return { success: false, reason: :invalid_context } unless files.all? { |file| valid_relevant_file?(file: file) }
+
+            paths = files.map { |file| file[:path] }
+            return { success: false, reason: :invalid_context } unless paths.uniq.size == paths.size
+
+            section = +'## Relevant Files'
+            ranges = []
+            files.each do |file|
+              header = "\n\n### #{file[:path]}\n--- BEGIN SOURCE ---\n"
+              section << header
+              start = section.bytesize
+              section << file[:source]
+              ranges << { path: file[:path], sha256: file[:sha256], start: start, length: file[:source].bytesize }
+              section << "\n--- END SOURCE ---"
+            end
+            separator = baseline.empty? ? '' : "\n\n"
+            {
+              success: true, text: baseline + separator + section,
+              ranges: ranges.map { |range| range.merge(start: range[:start] + baseline.bytesize + separator.bytesize) }
+            }
+          end
+
+          def valid_relevant_file?(file:, **)
+            file.is_a?(Hash) && file.keys.sort == %i[path sha256 source] && valid_context_label?(value: file[:path]) &&
+              file[:source].is_a?(String) && file[:source].valid_encoding? && file[:sha256].is_a?(String) &&
+              file[:sha256].match?(/\A[0-9a-f]{64}\z/) && Digest::SHA256.hexdigest(file[:source]) == file[:sha256]
+          end
+
+          def valid_context_label?(value:, **)
+            value.is_a?(String) && value.valid_encoding? && value.bytesize.between?(1, 255) && !value.include?("\0")
           end
 
           def format_feedback(feedback_history)
