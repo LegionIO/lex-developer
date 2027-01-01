@@ -3,8 +3,10 @@
 require 'legion/extensions/developer/version'
 require 'legion/settings/helper'
 require 'legion/transport'
+require 'legion/data/local'
 require 'legion/extensions/developer/data'
 require 'legion/extensions/developer/helpers/project_request'
+require 'legion/extensions/developer/helpers/local_project_request'
 require 'legion/extensions/developer/helpers/change_parser'
 require 'legion/extensions/developer/helpers/prompt_builder'
 require 'legion/extensions/developer/helpers/repo_materializer'
@@ -32,7 +34,7 @@ module Legion
 
       def self.default_settings(**)
         {
-          custody: { enabled: false, max_material_bytes: 1_048_576, max_manifest_entries: 1024 },
+          custody: { enabled: false, local_enabled: false, max_material_bytes: 1_048_576, max_manifest_entries: 1024 },
           build:   { enabled: false, service_enabled: false }
         }
       end
@@ -51,3 +53,8 @@ module Legion
     end
   end
 end
+
+Legion::Data::Local.register_migrations(
+  name: :developer,
+  path: File.join(__dir__, 'developer', 'local_migrations')
+)

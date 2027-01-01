@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.12] - 2027-01-01
+
+### Added
+- Add a separate authenticated-owner LOCAL Developer custody store for standalone request/material admission, preserving the existing fleet tenant tables and queue contract.
+
+### Changed
+- Derive Requests custody mode from verified native task context: LOCAL never emits Tasker handoff data, while fleet remains workload-tenant scoped.
+
 ## [0.1.11] - 2027-01-01
 
 ### Added
