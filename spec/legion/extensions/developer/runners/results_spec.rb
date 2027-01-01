@@ -66,5 +66,38 @@ RSpec.describe Legion::Extensions::Developer::Runners::Results do
       expect(result).to include(success: true, status: 'task.completed', outcome: :constructed,
                                 receipt_ref: 'result-1', receipt_digest: acknowledgement[:digest], effect: receipt)
     end
+
+    context 'with a selected Factory receipt' do
+      let(:factory_receipt) do
+        {
+          schema: 1, claim: 'factory_receipt', project_report_ref: 'report-1', project_report_digest: 'e' * 64,
+          coverage: { covered: 1, total: 1 }
+        }
+      end
+      let(:factory_bytes) { Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: factory_receipt) }
+      let(:factory_digest) { Digest::SHA256.hexdigest(factory_bytes) }
+      let(:assignment) { super().merge(factory_receipt_ref: 'factory-receipt-1', factory_receipt_digest: factory_digest) }
+      let(:result_document) do
+        super().merge(factory_receipt_ref: 'factory-receipt-1', factory_receipt_digest: factory_digest,
+                      project_report_ref: 'report-1', project_report_digest: 'e' * 64, coverage: { covered: 1, total: 1 })
+      end
+
+      before do
+        allow(owner).to receive(:read_material) do |reference:, **|
+          case reference
+          when 'candidate-1' then { success: true, material: candidate_bytes }
+          when 'factory-receipt-1' then { success: true, material: factory_bytes }
+          else acknowledgement.merge(material: result_bytes)
+          end
+        end
+      end
+
+      it 'preserves the selected Factory receipt and report lineage' do
+        result = described_class.record(**arguments)
+
+        expect(result).to include(factory_receipt_ref: 'factory-receipt-1', factory_receipt_digest: factory_digest,
+                                  project_report_ref: 'report-1', project_report_digest: 'e' * 64, coverage: { covered: 1, total: 1 })
+      end
+    end
   end
 end

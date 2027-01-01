@@ -46,6 +46,7 @@ module Legion
               @slot = @assignment.dig(:outputs, :result)
               @owner.reject!(reason: :result_contract_unavailable) unless @slot.is_a?(Hash) && @slot[:role] == 'result'
               @candidate = read_candidate
+              @factory = factory_lineage
             end
 
             def read_candidate(**)
@@ -74,12 +75,38 @@ module Legion
             end
 
             def result_document(**)
-              {
+              result = {
                 schema: 1, claim: 'technical_result', outcome: 'constructed', project_ref: @assignment[:project_ref],
                 request_ref: @assignment[:request_ref], request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest],
                 scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], candidate_ref: @candidate[:reference],
                 candidate_digest: @candidate[:digest], candidate_manifest: @candidate[:candidate][:manifest]
               }
+              result.merge(@factory)
+            end
+
+            def factory_lineage(**)
+              reference = @assignment[:factory_receipt_ref]
+              digest = @assignment[:factory_receipt_digest]
+              return {} if reference.nil? && digest.nil?
+
+              @owner.reject!(reason: :factory_receipt_contract_unavailable) unless reference.is_a?(String) && digest.is_a?(String)
+
+              material = @owner.read_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], reference: reference,
+                                              digest: digest, role: 'factory_receipt', task_context: @task_context)
+              @owner.reject!(reason: material[:reason]) unless material[:success]
+              @owner.reject!(reason: :digest_mismatch) unless Digest::SHA256.hexdigest(material[:material]) == digest
+              receipt = Legion::Extensions::Developer::Helpers::ProjectSchema.json_load(material[:material])
+              @owner.reject!(reason: :factory_receipt_contract_unavailable) unless valid_factory_receipt?(receipt: receipt)
+              Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: receipt[:coverage])
+              {
+                factory_receipt_ref: reference, factory_receipt_digest: digest,
+                project_report_ref: receipt[:project_report_ref], project_report_digest: receipt[:project_report_digest], coverage: receipt[:coverage]
+              }
+            end
+
+            def valid_factory_receipt?(receipt:, **)
+              receipt.is_a?(Hash) && receipt[:claim] == 'factory_receipt' &&
+                receipt[:project_report_ref].is_a?(String) && receipt[:project_report_digest].is_a?(String) && receipt[:coverage].is_a?(Hash)
             end
 
             def recover_acknowledgement(**)
@@ -150,6 +177,7 @@ module Legion
             def completed(result:, acknowledgement:, **)
               @arguments.merge(success: true, status: 'task.completed', outcome: result[:outcome].to_sym,
                                receipt_ref: acknowledgement[:reference], receipt_digest: acknowledgement[:digest], effect: @prior[:receipt])
+                        .merge(@factory)
             end
 
             def unavailable(reason:, **)
