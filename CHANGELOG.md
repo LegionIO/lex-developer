@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.13] - 2027-01-01
+
+### Added
+- Add explicit static Python artifact support with complete declared create, replace, and remove edits; Python execution remains gated by Exec's pinned public runtime boundary.
+- Resolve ordinary declared context material through immutable custody inputs, render exact labeled source bytes in shared prompts, and retain offered-versus-effective canonical input evidence without claiming consumption when audit evidence is unavailable.
+
+### Changed
+- Select explicit Ruby/Python adapters through Construction while retaining legacy Ruby assignments, and choose Exec's existing Python manifest helper only for declared Python observations.
+
 ## [0.1.12] - 2027-01-01
 
 ### Added

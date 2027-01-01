@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'digest/sha2'
+require 'legion/extensions/developer/build/helpers/assignment'
 
 module Legion
   module Extensions
@@ -46,12 +47,14 @@ module Legion
             end
 
             def resolve_operation(**)
-              resolved = @owner.resolve_assignment(
+              resolved = Legion::Extensions::Developer::Build::Helpers::Assignment.resolve(
                 scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], input_ref: @arguments[:input_ref],
                 input_digest: @arguments[:input_digest], action: 'construct', task_context: @task_context
               )
               @owner.reject!(reason: resolved[:reason]) unless resolved[:success]
               @assignment = resolved.fetch(:assignment)
+              @adapter = resolved.fetch(:adapter)
+              @ordinary_context = resolved.fetch(:ordinary_context)
               @slot = @assignment.dig(:outputs, :candidate)
               @owner.reject!(reason: :candidate_contract_unavailable) unless @slot.is_a?(Hash) && @slot[:role] == 'candidate'
               @request_result = @owner.resolve_request(project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
@@ -61,8 +64,11 @@ module Legion
               @source_manifest = @request[:source_manifest]
               @owner.reject!(reason: :source_contract_unavailable) unless @source_manifest.is_a?(Hash) && @source_manifest[:entries].is_a?(Array)
               @sources = declared_sources
-              @inspection = Legion::Extensions::Developer::Build::Helpers::RubyAdapter.inspect_project(
-                assignment: @assignment, sources: @sources
+              @adapter_assignment = @assignment.merge(
+                source_manifest: @source_manifest, permitted_edits: @request.fetch(:permitted_edits, [])
+              )
+              @inspection = @adapter.inspect_project(
+                assignment: @adapter_assignment, sources: @sources
               )
               @owner.reject!(reason: @inspection[:reason] || :unsupported_project) unless @inspection[:success]
             end
@@ -95,30 +101,57 @@ module Legion
 
             def construct_candidate(**)
               proposal = @proposal || authored_proposal
-              applied = Legion::Extensions::Developer::Build::Helpers::RubyAdapter.apply(
-                assignment: @assignment, sources: @sources, proposal: proposal
+              applied = @adapter.apply(
+                assignment: @adapter_assignment, sources: @sources, proposal: proposal
               )
               @owner.reject!(reason: applied[:reason] || :construction_unavailable) unless applied[:success]
-              {
+              commit_consumed_context
+              candidate = {
                 schema: 1, claim: 'project_candidate', project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
                 request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref],
                 operation_id: @arguments[:operation_id], source_set_digest: @source_manifest[:source_set_digest],
                 sources: applied[:sources], manifest: applied[:manifest], diff: applied[:diff], affected_paths: applied[:affected_paths]
               }
+              candidate.merge!(consumed_context_projection) if @consumed_context_receipt
+              candidate
             end
 
             def authored_proposal(**)
-              context = Legion::Extensions::Developer::Build::Helpers::RubyAdapter.context(assignment: @assignment, sources: @sources)
+              context = @adapter.context(assignment: @adapter_assignment, sources: @sources, ordinary_context: @ordinary_context)
               @owner.reject!(reason: context[:reason] || :unsupported_project) unless context[:success]
               response = Legion::Extensions::Developer::Build::Helpers::Authoring.generate(
-                work_item: { title: @request[:title], plan: @request[:plan] }, context: context,
+                work_item: { title: @request[:title], plan: @request[:plan] }, context: context[:context], consumption: context[:consumption],
                 policy: { legal_edits: @request.fetch(:permitted_edits, []), strategy: @request.fetch(:strategy, {}),
                           thinking: { budget_tokens: Legion::Extensions::Developer::Helpers::PromptBuilder.base_thinking_budget } }
               )
               @owner.reject!(reason: response[:reason] || :authoring_unavailable) unless response[:success]
+              @consumed_context = response[:consumed_context]
               parsed = Legion::Extensions::Developer::Helpers::ChangeParser.parse_proposal(content: response[:content], format: 'whole_file')
               @owner.reject!(reason: parsed[:reason]) unless parsed[:success]
               parsed[:proposal]
+            end
+
+            def commit_consumed_context(**)
+              return unless @consumed_context.is_a?(Hash) && @consumed_context[:state] == :consumed
+
+              slot = @assignment.dig(:outputs, :consumed_context)
+              @owner.reject!(reason: :consumed_context_contract_unavailable) unless slot.is_a?(Hash) && slot[:role] == 'consumed_context' &&
+                                                                                    slot[:expected_absence] == true
+              document = {
+                schema: 1, claim: 'consumed_context', project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
+                request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref],
+                operation_id: @arguments[:operation_id], consumption: @consumed_context
+              }
+              bytes = Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: document)
+              committed = @owner.commit_material(
+                scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'consumed_context', bytes: bytes,
+                expected_absence: slot[:expected_absence], task_context: @task_context
+              )
+              @owner.reject!(reason: committed[:reason] || :consumed_context_unavailable) unless committed[:success]
+              @owner.reject!(reason: :digest_mismatch) unless committed[:reference] == slot[:reference] &&
+                                                              committed[:digest] == Digest::SHA256.hexdigest(bytes)
+
+              @consumed_context_receipt = committed.slice(:reference, :digest, :byte_length)
             end
 
             def recover_acknowledgement(**)
@@ -237,9 +270,17 @@ module Legion
             end
 
             def completed(candidate:, acknowledgement:, selection:, **)
-              @arguments.merge(success: true, status: 'task.completed', outcome: :constructed,
-                               candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest], effect: @prior[:receipt],
-                               affected_paths: candidate[:affected_paths]).merge(terminal_selection_projection(selection: selection))
+              result = @arguments.merge(success: true, status: 'task.completed', outcome: :constructed,
+                                        candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest], effect: @prior[:receipt],
+                                        affected_paths: candidate[:affected_paths]).merge(terminal_selection_projection(selection: selection))
+              result.merge!(consumed_context_projection) if @consumed_context_receipt
+              result
+            end
+
+            def consumed_context_projection(**)
+              {
+                consumed_context_ref: @consumed_context_receipt[:reference], consumed_context_digest: @consumed_context_receipt[:digest]
+              }
             end
 
             def terminal_selection_projection(selection:, **)
@@ -301,6 +342,7 @@ module Legion
                 assignment.merge!(terminal_selection_projection(selection: selection))
                 assignment.merge!(selection[:selection].slice(:assessment_ref, :assessment_digest, :project_report_ref, :project_report_digest).compact)
               end
+              assignment.merge!(consumed_context_projection) if @consumed_context_receipt
               assignment[:construction_policy] = @request[:construction_policy] if @request[:request_kind] == 'construct'
               bytes = Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: assignment)
               committed = @owner.commit_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'assignment',

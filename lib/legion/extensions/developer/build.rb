@@ -5,6 +5,7 @@ require 'legion/extensions/developer/build/helpers/authoring'
 require 'legion/extensions/developer/build/helpers/construction'
 require 'legion/extensions/developer/build/helpers/observation'
 require 'legion/extensions/developer/build/helpers/results'
+require 'legion/extensions/developer/build/helpers/python_adapter'
 require 'legion/extensions/developer/build/helpers/ruby_adapter'
 require 'legion/extensions/developer/build/runners/construction'
 

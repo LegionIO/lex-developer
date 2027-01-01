@@ -2,6 +2,7 @@
 
 require 'digest/sha2'
 require 'legion/extensions/exec/helpers/public_call'
+require 'legion/extensions/exec/helpers/public_python_call'
 
 module Legion
   module Extensions
@@ -84,13 +85,21 @@ module Legion
               )
               @owner.reject!(reason: admission[:reason]) unless admission[:success]
               @prior = admission
-              observed = Legion::Extensions::Exec::Helpers::PublicCall.new.call_manifest(
+              observed = execution_helper.call_manifest(
                 manifest: @manifest, runtime: @runtime, public_input: @public_input[:bytes], input_digest: @public_input[:digest]
               )
               @owner.reject!(reason: observed[:reason] || :observation_unavailable) unless observed[:success]
               @observation_bytes = json_dump(observed.fetch(:observation))
               @owner.commit_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'observation',
                                      bytes: @observation_bytes, expected_absence: @slot[:expected_absence], task_context: @task_context)
+            end
+
+            def execution_helper(**)
+              case @runtime&.[](:adapter)
+              when 'ruby' then Legion::Extensions::Exec::Helpers::PublicCall.new
+              when 'python' then Legion::Extensions::Exec::Helpers::PublicPythonCall.new
+              else @owner.reject!(reason: :runtime_unavailable)
+              end
             end
 
             def recover_acknowledgement(**)

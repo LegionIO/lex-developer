@@ -98,6 +98,40 @@ RSpec.describe Legion::Extensions::Developer::Helpers::PromptBuilder do
     end
   end
 
+  describe '.format_context with relevant files' do
+    let(:source) { "def greeting(name)\n  \"héllo \#{name}\"\nend\n" }
+    let(:context) { { docs: 'README content here', file_tree: ['lib/example.rb'] } }
+
+    it 'preserves the exact prior rendering when relevant files are absent or empty' do
+      baseline = described_class.format_context(context)
+
+      expect(described_class.format_context(context.merge(relevant_files: []))).to eq(baseline)
+      expect(described_class.format_context(context.merge(relevant_files: nil))).to eq(baseline)
+    end
+
+    it 'renders exact supplied source bytes with inspectable byte ranges' do
+      document = described_class.context_document(
+        context: context.merge(relevant_files: [{ path: 'producer:example', source: source, sha256: Digest::SHA256.hexdigest(source) }])
+      )
+      range = document[:ranges].fetch(0)
+
+      expect(document).to include(success: true)
+      expect(document[:text]).to include('### producer:example', source)
+      expect(document[:text].byteslice(range[:start], range[:length])).to eq(source)
+      expect(range).to include(path: 'producer:example', sha256: Digest::SHA256.hexdigest(source), length: source.bytesize)
+    end
+
+    it 'returns a typed failure before dispatch for a malformed digest' do
+      document = described_class.construction_prompt_document(
+        work_item: work_item,
+        context: { relevant_files: [{ path: 'producer:example', source: source, sha256: 'a' * 64 }] },
+        legal_edits: [], strategy: {}
+      )
+
+      expect(document).to eq(success: false, reason: :invalid_context)
+    end
+  end
+
   describe '.thinking_budget' do
     it 'returns 16000 for attempt 0' do
       expect(described_class.thinking_budget(attempt: 0)).to eq(16_000)

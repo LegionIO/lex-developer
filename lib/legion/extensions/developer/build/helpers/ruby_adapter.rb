@@ -29,11 +29,20 @@ module Legion
               }
             end
 
-            def context(assignment:, sources:, **)
+            def context(assignment:, sources:, ordinary_context: nil, **)
               inspected = inspect_project(assignment: assignment, sources: sources)
               return inspected unless inspected[:success]
 
-              inspected.slice(:success, :docs, :file_tree, :sources, :manifest)
+              ordinary = ordinary_context || omitted_context
+              return ordinary unless ordinary[:success]
+
+              {
+                success:     true,
+                context:     {
+                  docs: inspected[:docs], file_tree: inspected[:file_tree], relevant_files: ordinary[:relevant_files]
+                },
+                consumption: ordinary[:consumption]
+              }
             end
 
             def apply(assignment:, sources:, proposal:, **)
@@ -133,6 +142,10 @@ affected_paths: affected }
               sources.sort.to_h do |path, bytes|
                 [path, { byte_length: bytes.bytesize, sha256: Digest::SHA256.hexdigest(bytes) }]
               end
+            end
+
+            def omitted_context(**)
+              { success: true, relevant_files: [], consumption: { state: :omitted, reason: :context_not_supplied } }
             end
           end
         end
