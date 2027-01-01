@@ -72,6 +72,38 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
       expect(result[:next]).to eq(scope_ref: 'scope-1', operation_id: 'construct-1', input_ref: 'construct-input-1', input_digest: 'b' * 64)
     end
 
+    it 'keeps trusted local custody out of Tasker even when its initial assignment is valid' do
+      local_owner = double('local project request owner')
+      local_context = context.except(:tenant_id).merge(principal_id: 'human-owner-a', principal_type: :human,
+                                                       principal_source: :jwt, principal_authenticated: true)
+      allow(described_class).to receive(:task_context).and_return(local_context)
+      allow(Legion::Extensions::Developer::Helpers::LocalProjectRequest).to receive(:local_candidate?).with(task_context: local_context).and_return(true)
+      allow(described_class).to receive(:owner).with(task_context: local_context).and_return(local_owner)
+      allow(described_class).to receive(:local_owner?).with(owner: local_owner).and_return(true)
+      allow(local_owner).to receive(:resolve_request).and_return(admitted)
+      allow(local_owner).to receive(:initial_assignment).and_return(assignment)
+      expect(described_class).not_to receive(:native_next)
+
+      result = described_class.submit(project_ref: 'project-1', request_ref: 'request-1')
+
+      expect(result).to eq(admitted.merge(status: 'task.completed', outcome: :admitted, task_id: 81))
+    end
+
+    it 'routes an untenantized request to the local guard and refuses an absent owner identity' do
+      local_owner = double('local project request owner')
+      local_context = context.except(:tenant_id)
+      allow(described_class).to receive(:task_context).and_return(local_context)
+      allow(Legion::Extensions::Developer::Helpers::LocalProjectRequest).to receive(:local_candidate?).with(task_context: local_context).and_return(true)
+      allow(described_class).to receive(:owner).with(task_context: local_context).and_return(local_owner)
+      allow(local_owner).to receive(:resolve_request).and_return(success: false, reason: :owner_scope_unavailable)
+      expect(described_class).not_to receive(:native_next)
+
+      result = described_class.submit(project_ref: 'project-1', request_ref: 'request-1')
+
+      expect(result).to eq(success: false, project_ref: 'project-1', request_ref: 'request-1', status: 'task.skipped',
+                           outcome: :unavailable, reason: :owner_scope_unavailable)
+    end
+
     it 'rejects malformed public references without touching custody' do
       expect(owner).not_to receive(:resolve_request)
 

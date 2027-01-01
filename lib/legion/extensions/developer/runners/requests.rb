@@ -41,16 +41,17 @@ module Legion
           def submit(project_ref:, request_ref:, request: nil, initial_materials: [], expected_revision: nil, **)
             if valid_references?(project_ref: project_ref, request_ref: request_ref)
               context = task_context
+              custody_owner = owner(task_context: context)
               admitted = if request
-                           record(project_ref: project_ref, request_ref: request_ref, request: request,
+                           record(owner: custody_owner, project_ref: project_ref, request_ref: request_ref, request: request,
                                   initial_materials: initial_materials, expected_revision: expected_revision, task_context: context)
                          else
-                           owner.resolve_request(project_ref: project_ref, request_ref: request_ref, task_context: context)
+                           custody_owner.resolve_request(project_ref: project_ref, request_ref: request_ref, task_context: context)
                          end
               if admitted[:success]
-                assignment = owner.initial_assignment(project_ref: project_ref, request_ref: request_ref, task_context: context)
+                assignment = custody_owner.initial_assignment(project_ref: project_ref, request_ref: request_ref, task_context: context)
                 if assignment[:success]
-                  admitted_result(admitted: admitted, assignment: assignment, task_context: context)
+                  admitted_result(admitted: admitted, assignment: assignment, task_context: context, local: local_owner?(owner: custody_owner))
                 else
                   hold(project_ref: project_ref, request_ref: request_ref, status: 'task.skipped', reason: assignment[:reason])
                 end
@@ -65,9 +66,10 @@ module Legion
           def status(project_ref:, request_ref:, **)
             if valid_references?(project_ref: project_ref, request_ref: request_ref)
               context = task_context
-              request = owner.resolve_request(project_ref: project_ref, request_ref: request_ref, task_context: context)
+              custody_owner = owner(task_context: context)
+              request = custody_owner.resolve_request(project_ref: project_ref, request_ref: request_ref, task_context: context)
               if request[:success]
-                assignment = owner.initial_assignment(project_ref: project_ref, request_ref: request_ref, task_context: context)
+                assignment = custody_owner.initial_assignment(project_ref: project_ref, request_ref: request_ref, task_context: context)
                 if assignment[:success]
                   request.slice(:project_ref, :request_ref, :request_revision, :request_digest, :scope_ref)
                          .merge(success: true, status: 'task.pending', outcome: :admitted)
@@ -82,7 +84,7 @@ module Legion
             end
           end
 
-          def record(project_ref:, request_ref:, request:, initial_materials:, expected_revision:, task_context:, **)
+          def record(owner:, project_ref:, request_ref:, request:, initial_materials:, expected_revision:, task_context:, **)
             prepared = owner.declared_initial_assignment(project_ref: project_ref, request_ref: request_ref, request: request,
                                                          task_context: task_context)
             if prepared[:success]
@@ -99,10 +101,10 @@ module Legion
             end
           end
 
-          def admitted_result(admitted:, assignment:, task_context:, **)
+          def admitted_result(admitted:, assignment:, task_context:, local:, **)
             result = admitted.slice(:project_ref, :request_ref, :request_revision, :request_digest, :scope_ref)
                              .merge(success: true, status: 'task.completed', outcome: :admitted, task_id: task_context[:task_id])
-            next_input = native_next(assignment: assignment, task_context: task_context)
+            next_input = native_next(assignment: assignment, task_context: task_context) unless local
             next_input ? result.merge(next: next_input) : result
           end
 
@@ -148,8 +150,16 @@ module Legion
             Legion::Context.current_task_context || {}
           end
 
-          def owner(**)
-            Legion::Extensions::Developer::Helpers::ProjectRequest
+          def owner(task_context:, **)
+            if Legion::Extensions::Developer::Helpers::LocalProjectRequest.local_candidate?(task_context: task_context)
+              Legion::Extensions::Developer::Helpers::LocalProjectRequest
+            else
+              Legion::Extensions::Developer::Helpers::ProjectRequest
+            end
+          end
+
+          def local_owner?(owner:, **)
+            owner.equal?(Legion::Extensions::Developer::Helpers::LocalProjectRequest)
           end
 
           def hold(project_ref:, request_ref:, status:, reason: nil, **)

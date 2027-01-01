@@ -1,0 +1,95 @@
+# frozen_string_literal: true
+
+require 'spec_helper'
+require 'tmpdir'
+
+RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
+  let(:owner) { described_class }
+  let(:context) do
+    { task_id: 41, principal_id: 'human-owner-a', principal_type: :human, principal_source: :jwt, principal_authenticated: true }
+  end
+  let(:source) { "# frozen_string_literal: true\n\nmodule LocalCustodyProbe\nend\n" }
+  let(:request) do
+    digest = Legion::Extensions::Developer::Helpers::ProjectSchema.digest(bytes: source)
+    {
+      schema: 1, project_ref: 'local-project', request_ref: 'local-request', request_revision: 1, scope_ref: 'local-scope',
+      request_kind: 'construct', construction_policy: 'artifact_only',
+      materials: [{ reference: 'source-local', role: 'source', byte_length: source.bytesize, sha256: digest }],
+      initial_assignment: { operation_id: 'local-root', max_bytes: 4096 },
+      operations: {
+        'local-root': { action: 'submit', destination: { function_id: 1 }, input_ref: 'local-input',
+                        effect_receipt_ref: 'local-effect', materials: ['source-local'], outputs: {} }
+      }
+    }
+  end
+  let(:initial_materials) { [{ reference: 'source-local', role: 'source', bytes: source }] }
+
+  around do |example|
+    Dir.mktmpdir('developer-local-custody-') do |directory|
+      @database_path = File.join(directory, 'developer-local.sqlite3')
+      Legion::Settings.with_overlay(
+        extensions: { developer: { custody: { enabled: false, local_enabled: true, max_material_bytes: 1_048_576, max_manifest_entries: 1024 } } }
+      ) do
+        Legion::Data::Local.setup(database: @database_path)
+        example.run
+      ensure
+        Legion::Data::Local.shutdown
+      end
+    end
+  end
+
+  describe 'authenticated local custody' do
+    it 'records, reopens, and preserves a local initial assignment across restart without an effect or fleet handoff' do
+      recorded = owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                      expected_revision: nil, initial_materials: initial_materials, task_context: context)
+      expect(recorded).to include(success: true, project_ref: 'local-project', request_ref: 'local-request', request_revision: 1,
+                                  scope_ref: 'local-scope')
+      committed = owner.commit_initial_assignment(project_ref: 'local-project', request_ref: 'local-request', task_context: context)
+      expect(committed).to include(success: true, scope_ref: 'local-scope', operation_id: 'local-root', input_ref: 'local-input',
+                                   action: 'submit', destination: { function_id: 1 })
+      expect(owner.initial_assignment(project_ref: 'local-project', request_ref: 'local-request', task_context: context)).to eq(committed)
+      expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(0)
+
+      Legion::Data::Local.shutdown
+      Legion::Data::Local.setup(database: @database_path)
+
+      expect(owner.resolve_request(project_ref: 'local-project', request_ref: 'local-request', task_context: context))
+        .to include(success: true, request_digest: recorded[:request_digest], scope_ref: 'local-scope')
+      expect(owner.initial_assignment(project_ref: 'local-project', request_ref: 'local-request', task_context: context)).to eq(committed)
+      expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(0)
+    end
+
+    it 'isolates identical public request references by authenticated owner key' do
+      first = owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                   expected_revision: nil, initial_materials: initial_materials, task_context: context)
+      second_context = context.merge(principal_id: 'human-owner-b')
+
+      expect(owner.resolve_request(project_ref: 'local-project', request_ref: 'local-request', task_context: second_context))
+        .to include(success: false, reason: :unavailable_material)
+      second = owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                    expected_revision: nil, initial_materials: initial_materials, task_context: second_context)
+      expect(second).to include(success: true, request_digest: first[:request_digest])
+      expect(Legion::Data::Model::Local::Developer::Request.on.count).to eq(2)
+    end
+
+    it 'refuses unauthenticated, fleet-bound, and caller-tenant local requests without rows' do
+      unauthenticated = context.merge(principal_authenticated: false)
+      expect(owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                  expected_revision: nil, initial_materials: initial_materials, task_context: unauthenticated))
+        .to include(success: false, reason: :owner_scope_unavailable)
+
+      fleet_bound = context.merge(tenant_id: 'workload-tenant')
+      expect(owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                  expected_revision: nil, initial_materials: initial_materials, task_context: fleet_bound))
+        .to include(success: false, reason: :local_fleet_handoff_forbidden)
+
+      tenant_claim = request.merge(tenant_id: 'caller-tenant')
+      expect(owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: tenant_claim,
+                                  expected_revision: nil, initial_materials: initial_materials, task_context: context))
+        .to include(success: false, reason: :local_tenant_forbidden)
+      expect(Legion::Data::Model::Local::Developer::Request.on.count).to eq(0)
+      expect(Legion::Data::Model::Local::Developer::Material.on.count).to eq(0)
+      expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(0)
+    end
+  end
+end
