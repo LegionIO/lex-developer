@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.15] - 2027-01-01
+
+### Added
+- Expose a LOCAL-only, owner-scoped, content-free admission receipt with verified request, initial-assignment, declared-material, and technical-need reference metadata.
+- Persist declared LOCAL Construction candidates and standalone Results receipts through the existing Local data models without tenant, Tasker handoff, or successor creation.
+
+### Changed
+- Preserve fleet Requests status shape and tenant custody behavior while holding malformed tenantless fleet-shaped contexts outside the LOCAL path.
+
 ## [0.1.14] - 2027-01-01
 
 ### Added

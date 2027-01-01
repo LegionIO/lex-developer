@@ -20,7 +20,7 @@ module Legion
               return unavailable(reason: :workflow_unavailable) unless Legion::Extensions::Developer::Build.enabled?
 
               @task_context = Thread.current[:legion_context] || {}
-              @owner = Legion::Extensions::Developer::Helpers::ProjectRequest
+              @owner = Legion::Extensions::Developer::Build::Helpers::Assignment.custody_owner(task_context: @task_context)
               resolve_operation
               @prior = @owner.effect(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], task_context: @task_context)
               @owner.reject!(reason: @prior[:reason]) unless @prior[:success]
@@ -52,6 +52,7 @@ module Legion
                 input_digest: @arguments[:input_digest], action: 'construct', task_context: @task_context
               )
               @owner.reject!(reason: resolved[:reason]) unless resolved[:success]
+              @owner = resolved.fetch(:owner)
               @assignment = resolved.fetch(:assignment)
               @adapter = resolved.fetch(:adapter)
               @ordinary_context = resolved.fetch(:ordinary_context)
@@ -195,13 +196,20 @@ module Legion
             end
 
             def evidence(acknowledgement:, **)
+              request = {
+                project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref], request_revision: @assignment[:request_revision],
+                request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref]
+              }
+              effect = { kind: 'material', identity: acknowledgement&.dig(:reference), task_id: @task_context[:task_id] }
+              unless local_owner?
+                request[:tenant_id] = @task_context[:tenant_id]
+                effect[:root_task_id] = @task_context[:master_id] || @task_context[:task_id]
+              end
               {
                 schema: 1, action: @assignment[:action], destination: @assignment[:destination],
-                request: { tenant_id: @task_context[:tenant_id], project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
-                           request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest] },
+                request: request,
                 input: { reference: @arguments[:input_ref], digest: @arguments[:input_digest] },
-                effect: { kind: 'material', identity: acknowledgement&.dig(:reference), task_id: @task_context[:task_id],
-                          root_task_id: @task_context[:master_id] || @task_context[:task_id] },
+                effect: effect,
                 observed_result: acknowledgement ? acknowledgement.slice(:success, :reference, :digest, :byte_length) : {}
               }
             end
@@ -293,6 +301,7 @@ module Legion
             end
 
             def commit_next(acknowledgement:, selection:, **)
+              return if local_owner?
               return selection if selection&.key?(:reason)
 
               stage = selection ? selection.dig(:selection, :next_stage) : @assignment[:next_stage]
@@ -367,6 +376,10 @@ module Legion
 
             def unavailable(reason:, **)
               @arguments.merge(success: false, status: 'task.skipped', outcome: :unavailable, reason: reason)
+            end
+
+            def local_owner?(**)
+              @owner.equal?(Legion::Extensions::Developer::Helpers::LocalProjectRequest)
             end
           end
         end

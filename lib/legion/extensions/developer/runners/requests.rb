@@ -33,7 +33,8 @@ module Legion
                          success: { type: :boolean }, project_ref: { type: :string }, request_ref: { type: :string },
                          request_revision: { type: :integer, nullable: true }, request_digest: { type: :string, nullable: true },
                          status: { type: :string }, receipt_ref: { type: :string, nullable: true },
-                         receipt_digest: { type: :string, nullable: true }, outcome: { type: :string }, reason: { type: :string, nullable: true }
+                         receipt_digest: { type: :string, nullable: true }, admission_receipt: { type: :hash, nullable: true },
+                         outcome: { type: :string }, reason: { type: :string, nullable: true }
                        },
                        remote_invocable: true, mcp_exposed: false, idempotent: true
           end
@@ -67,20 +68,38 @@ module Legion
             if valid_references?(project_ref: project_ref, request_ref: request_ref)
               context = task_context
               custody_owner = owner(task_context: context)
-              request = custody_owner.resolve_request(project_ref: project_ref, request_ref: request_ref, task_context: context)
-              if request[:success]
-                assignment = custody_owner.initial_assignment(project_ref: project_ref, request_ref: request_ref, task_context: context)
-                if assignment[:success]
-                  request.slice(:project_ref, :request_ref, :request_revision, :request_digest, :scope_ref)
-                         .merge(success: true, status: 'task.pending', outcome: :admitted)
-                else
-                  hold(project_ref: project_ref, request_ref: request_ref, status: 'unavailable', reason: assignment[:reason])
-                end
-              else
-                hold(project_ref: project_ref, request_ref: request_ref, status: 'unavailable', reason: request[:reason])
-              end
+              status_for_owner(owner: custody_owner, project_ref: project_ref, request_ref: request_ref, task_context: context)
             else
               hold(project_ref: project_ref, request_ref: request_ref, status: 'unavailable', reason: :invalid_reference)
+            end
+          end
+
+          def status_for_owner(owner:, project_ref:, request_ref:, task_context:, **)
+            request = owner.resolve_request(project_ref: project_ref, request_ref: request_ref, task_context: task_context)
+            if request[:success]
+              status_with_assignment(request: request, owner: owner, project_ref: project_ref, request_ref: request_ref, task_context: task_context)
+            else
+              hold(project_ref: project_ref, request_ref: request_ref, status: 'unavailable', reason: request[:reason])
+            end
+          end
+
+          def status_with_assignment(request:, owner:, project_ref:, request_ref:, task_context:, **)
+            assignment = owner.initial_assignment(project_ref: project_ref, request_ref: request_ref, task_context: task_context)
+            if assignment[:success]
+              status_result(request: request, owner: owner, project_ref: project_ref, request_ref: request_ref, task_context: task_context)
+            else
+              hold(project_ref: project_ref, request_ref: request_ref, status: 'unavailable', reason: assignment[:reason])
+            end
+          end
+
+          def status_result(request:, owner:, project_ref:, request_ref:, task_context:, **)
+            result = request.slice(:project_ref, :request_ref, :request_revision, :request_digest, :scope_ref)
+                            .merge(success: true, status: 'task.pending', outcome: :admitted)
+            receipt = local_admission_receipt(owner: owner, project_ref: project_ref, request_ref: request_ref, task_context: task_context)
+            if receipt[:success]
+              receipt[:receipt] ? result.merge(admission_receipt: receipt[:receipt]) : result
+            else
+              hold(project_ref: project_ref, request_ref: request_ref, status: 'unavailable', reason: receipt[:reason])
             end
           end
 
@@ -160,6 +179,12 @@ module Legion
 
           def local_owner?(owner:, **)
             owner.equal?(Legion::Extensions::Developer::Helpers::LocalProjectRequest)
+          end
+
+          def local_admission_receipt(owner:, project_ref:, request_ref:, task_context:, **)
+            return { success: true } unless local_owner?(owner: owner)
+
+            owner.admission_receipt(project_ref: project_ref, request_ref: request_ref, task_context: task_context)
           end
 
           def hold(project_ref:, request_ref:, status:, reason: nil, **)

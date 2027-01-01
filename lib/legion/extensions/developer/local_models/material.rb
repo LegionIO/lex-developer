@@ -58,7 +58,8 @@ module Legion
               end
 
               def snapshot(row:, **)
-                { reference: row[:reference], role: row[:role], digest: row[:digest], byte_length: row[:byte_length], material: material(row: row) }
+                { id: row[:id], reference: row[:reference], role: row[:role], digest: row[:digest], byte_length: row[:byte_length],
+material: material(row: row) }
               end
 
               def material(row:, **)
