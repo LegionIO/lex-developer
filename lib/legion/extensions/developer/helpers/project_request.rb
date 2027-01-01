@@ -52,6 +52,55 @@ module Legion
             end
           end
 
+          # A Requests root has no predecessor effect. Its first stage is
+          # committed only after the immutable request digest exists, using an
+          # explicit request declaration rather than a caller target.
+          def declared_initial_assignment(project_ref:, request_ref:, request:, task_context: nil, **)
+            custody(task_context: task_context) do
+              identifier(value: project_ref)
+              identifier(value: request_ref)
+              revision = request.is_a?(Hash) ? request[:request_revision] : nil
+              request_revision(value: revision, expected: nil)
+              self.request(value: request, project_ref: project_ref, request_ref: request_ref, revision: revision,
+                           max_entries: settings[:custody][:max_manifest_entries])
+              reject! if request.key?(:tenant_id) && request[:tenant_id] != tenant(task_context: task_context)
+              initial_assignment_declaration(request: request)
+              { success: true }
+            end
+          end
+
+          def commit_initial_assignment(project_ref:, request_ref:, task_context: nil, **)
+            custody(task_context: task_context) do
+              identifier(value: project_ref)
+              identifier(value: request_ref)
+              row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.resolve_record(project_ref: project_ref, request_ref: request_ref,
+                                                                                                task_context: task_context)
+              declaration, operation = initial_assignment_declaration(request: row[:request])
+              assignment = initial_assignment_document(row: row, operation_id: declaration[:operation_id], operation: operation)
+              bytes = self.bytes(value: assignment)
+              reject!(reason: :initial_assignment_unavailable) unless bytes.bytesize <= [declaration[:max_bytes], settings[:custody][:max_material_bytes]].min
+              committed = Legion::Extensions::Developer::Data::Model::DeveloperMaterial.commit_record(
+                invocation_ref: row[:id], invocation_digest: row[:request_digest], reference: operation[:input_ref], role: 'assignment',
+                bytes: bytes, task_context: task_context
+              )
+              reject!(reason: :digest_mismatch) unless committed[:reference] == operation[:input_ref] && committed[:digest] == digest(bytes: bytes)
+              initial_assignment_from(row: row, material: committed)
+            end
+          end
+
+          def initial_assignment(project_ref:, request_ref:, task_context: nil, **)
+            custody(task_context: task_context) do
+              identifier(value: project_ref)
+              identifier(value: request_ref)
+              row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.resolve_record(project_ref: project_ref, request_ref: request_ref,
+                                                                                                task_context: task_context)
+              declaration, operation = initial_assignment_declaration(request: row[:request])
+              material = material_record(row: row, reference: operation[:input_ref], digest: nil, role: 'assignment', task_context: task_context)
+              reject!(reason: :initial_assignment_unavailable) unless material[:byte_length] <= declaration[:max_bytes]
+              initial_assignment_from(row: row, material: material)
+            end
+          end
+
           def resolve_assignment(scope_ref:, operation_id:, input_ref:, input_digest:, action:, task_context:, **)
             custody(task_context: task_context) do
               row, operation = operation_record(scope_ref: scope_ref, operation_id: operation_id, task_context: task_context)
@@ -152,6 +201,40 @@ module Legion
                 reject!(reason: :digest_mismatch)
               end
               item.slice(:reference, :role, :bytes)
+            end
+          end
+
+          def initial_assignment_from(row:, material:, **)
+            assignment = json_load(material[:material])
+            operation_id = assignment.is_a?(Hash) ? assignment[:operation_id] : nil
+            operation = row[:request].fetch(:operations)[operation_id&.to_sym]
+            reject!(reason: :initial_assignment_unavailable) unless operation.is_a?(Hash) && operation[:input_ref] == material[:reference]
+
+            validate_assignment(value: assignment, row: row, operation_id: operation_id, operation: operation)
+            reject!(reason: :initial_assignment_unavailable) if assignment.key?(:predecessor_effect_ref) || assignment.key?(:predecessor_effect_digest)
+            reject!(reason: :digest_mismatch) unless bytes(value: assignment).b == material[:material].b
+            {
+              success: true, scope_ref: row[:scope_ref], operation_id: operation_id, input_ref: material[:reference],
+              input_digest: material[:digest], action: operation[:action], destination: operation[:destination]
+            }
+          end
+
+          def initial_assignment_declaration(request:, **)
+            declaration = request[:initial_assignment]
+            reject!(reason: :initial_assignment_unavailable) unless declaration.is_a?(Hash)
+            Legion::Extensions::Developer::Helpers::ProjectSchema.initial_assignment(value: declaration, operations: request[:operations])
+            operation = request.fetch(:operations)[declaration[:operation_id].to_sym]
+            [declaration, operation]
+          end
+
+          def initial_assignment_document(row:, operation_id:, operation:, **)
+            operation.except(:input_ref, :materials).merge(
+              schema: 1, project_ref: row[:project_ref], request_ref: row[:request_ref], request_revision: row[:revision],
+              request_digest: row[:request_digest], scope_ref: row[:scope_ref], operation_id: operation_id, action: operation[:action],
+              destination: operation[:destination], output_scope: row[:scope_ref], outputs: operation[:outputs],
+              effect_receipt_ref: operation[:effect_receipt_ref]
+            ).tap do |assignment|
+              assignment[:construction_policy] = row[:request][:construction_policy] if row[:request][:request_kind] == 'construct'
             end
           end
 

@@ -97,6 +97,10 @@ module Legion
             reject! unless %w[construct consume consequence].include?(value[:request_kind])
             reject! if (value[:request_kind] == 'construct') && !%w[artifact_only independently_assessed].include?(value[:construction_policy])
             operations(value: value[:operations], max_entries: max_entries)
+            if value.key?(:initial_assignment)
+              Legion::Extensions::Developer::Helpers::ProjectSchema.initial_assignment(value:      value[:initial_assignment],
+                                                                                       operations: value[:operations])
+            end
             material_declarations(value: value.fetch(:materials, []), max_entries: max_entries)
             manifest(value: value[:source_manifest], max_entries: max_entries) if value.key?(:source_manifest)
             edits(value: value[:permitted_edits], max_entries: max_entries) if value.key?(:permitted_edits)
@@ -126,6 +130,14 @@ module Legion
             end
             reject! unless [inputs, receipts, outputs].all? { |references| references.uniq.size == references.size }
             reject! if receipts.intersect?(inputs + outputs)
+          end
+
+          def initial_assignment(value:, operations:, **)
+            reject! unless value.is_a?(Hash) && value.keys.sort == %i[max_bytes operation_id].sort
+            identifier(value: value[:operation_id])
+            reject! unless value[:max_bytes].is_a?(Integer) && value[:max_bytes].positive?
+            operation = operations[value[:operation_id].to_sym]
+            reject! unless operation.is_a?(Hash) && operation[:input_ref].is_a?(String)
           end
 
           def material_declarations(value:, max_entries:, **)

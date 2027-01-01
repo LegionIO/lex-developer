@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.11] - 2027-01-01
+
+### Added
+- Admit and verify a declared immutable initial ProjectRequest assignment and source material through the existing Developer custody models before any optional workflow handoff.
+
+### Changed
+- Make Requests.submit and Requests.status report real tenant-scoped custody admission/pending state; emit a four-reference next input only when Tasker proves the installed native relationship, without creating an effect, child, or direct successor.
+
 ## [0.1.10] - 2027-01-01
 
 ### Added
