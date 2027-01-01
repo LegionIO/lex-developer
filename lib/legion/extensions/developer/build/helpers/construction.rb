@@ -28,8 +28,9 @@ module Legion
               submit_candidate_effect(acknowledgement: acknowledgement) unless @prior[:state] == :completed
               candidate = read_candidate(acknowledgement: acknowledgement)
               complete_candidate_effect(acknowledgement: acknowledgement) unless @prior[:state] == :completed
-              result = completed(candidate: candidate, acknowledgement: acknowledgement)
-              successor = commit_next(acknowledgement: acknowledgement)
+              selection = commit_terminal_selection(acknowledgement: acknowledgement)
+              result = completed(candidate: candidate, acknowledgement: acknowledgement, selection: selection)
+              successor = commit_next(acknowledgement: acknowledgement, selection: selection)
               if successor&.key?(:reason)
                 result[:reason] = successor[:reason]
               elsif successor
@@ -188,14 +189,72 @@ module Legion
               candidate
             end
 
-            def completed(candidate:, acknowledgement:, **)
-              @arguments.merge(success: true, status: 'task.completed', outcome: :constructed,
-                               candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest], effect: @prior[:receipt],
-                               affected_paths: candidate[:affected_paths])
+            def commit_terminal_selection(acknowledgement:, **)
+              slot = @assignment.dig(:outputs, :terminal_selection)
+              selection = @assignment[:terminal_selection]
+              return if slot.nil? && selection.nil?
+              unless valid_terminal_slot?(slot: slot) && valid_terminal_selection?(selection: selection)
+                return { reason: :terminal_selection_contract_unavailable }
+              end
+
+              document = terminal_selection_document(selection: selection, acknowledgement: acknowledgement)
+              bytes = Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: document)
+              committed = @owner.commit_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'terminal_selection',
+                                                 bytes: bytes, expected_absence: slot[:expected_absence], task_context: @task_context)
+              return { reason: committed[:reason] || :terminal_selection_unavailable } unless committed[:success]
+              return { reason: :digest_mismatch } unless committed[:reference] == slot[:reference] && committed[:digest] == Digest::SHA256.hexdigest(bytes)
+
+              { selection: selection, reference: committed[:reference], digest: committed[:digest] }
             end
 
-            def commit_next(acknowledgement:, **)
-              stage = @assignment[:next_stage]
+            def valid_terminal_slot?(slot:, **)
+              slot.is_a?(Hash) && slot[:role] == 'terminal_selection' && slot[:expected_absence] == true
+            end
+
+            def valid_terminal_selection?(selection:, **)
+              return false unless selection.is_a?(Hash) && %w[factory_receipt results].include?(selection[:target]) &&
+                                  selection[:next_stage].is_a?(String) && selection[:next_stage] == @assignment[:next_stage]
+
+              optional_reference_pairs?(selection: selection, keys: %i[assessment_ref assessment_digest]) &&
+                optional_reference_pairs?(selection: selection, keys: %i[project_report_ref project_report_digest])
+            end
+
+            def optional_reference_pairs?(selection:, keys:, **)
+              values = keys.map { |key| selection[key] }
+              values.all?(&:nil?) || (values.all? { |value| value.is_a?(String) && !value.empty? } &&
+                values.last.match?(/\A[0-9a-f]{64}\z/))
+            end
+
+            def terminal_selection_document(selection:, acknowledgement:, **)
+              document = {
+                schema: 1, claim: 'terminal_selection', project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
+                request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref],
+                construction_policy: @assignment[:construction_policy], candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest],
+                target: selection[:target], next_stage: selection[:next_stage]
+              }
+              document.merge!(selection.slice(:assessment_ref, :assessment_digest, :project_report_ref, :project_report_digest).compact)
+              document
+            end
+
+            def completed(candidate:, acknowledgement:, selection:, **)
+              @arguments.merge(success: true, status: 'task.completed', outcome: :constructed,
+                               candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest], effect: @prior[:receipt],
+                               affected_paths: candidate[:affected_paths]).merge(terminal_selection_projection(selection: selection))
+            end
+
+            def terminal_selection_projection(selection:, **)
+              return {} unless selection && !selection[:reason]
+
+              {
+                terminal_selection: selection[:selection][:target], terminal_selection_ref: selection[:reference],
+                terminal_selection_digest: selection[:digest]
+              }
+            end
+
+            def commit_next(acknowledgement:, selection:, **)
+              return selection if selection&.key?(:reason)
+
+              stage = selection ? selection.dig(:selection, :next_stage) : @assignment[:next_stage]
               slot = @assignment.dig(:outputs, :next_input)
               return if stage.nil? && slot.nil?
 
@@ -205,7 +264,7 @@ module Legion
               projection = native_next_assignment(next_operation: next_operation)
               return projection if projection[:reason]
 
-              commit_next_input(stage: stage, slot: slot, next_operation: next_operation, acknowledgement: acknowledgement)
+              commit_next_input(stage: stage, slot: slot, next_operation: next_operation, acknowledgement: acknowledgement, selection: selection)
             end
 
             def declared_next_operation(stage:, slot:, **)
@@ -230,7 +289,7 @@ module Legion
               projection
             end
 
-            def commit_next_input(stage:, slot:, next_operation:, acknowledgement:, **)
+            def commit_next_input(stage:, slot:, next_operation:, acknowledgement:, selection:, **)
               receipt = @prior[:receipt]
               assignment = next_operation.except(:input_ref, :materials).merge(
                 schema: 1, project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref], request_revision: @assignment[:request_revision],
@@ -238,6 +297,10 @@ module Legion
                 predecessor_effect_ref: receipt[:reference], predecessor_effect_digest: receipt[:digest],
                 candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest]
               )
+              if selection
+                assignment.merge!(terminal_selection_projection(selection: selection))
+                assignment.merge!(selection[:selection].slice(:assessment_ref, :assessment_digest, :project_report_ref, :project_report_digest).compact)
+              end
               assignment[:construction_policy] = @request[:construction_policy] if @request[:request_kind] == 'construct'
               bytes = Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: assignment)
               committed = @owner.commit_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'assignment',

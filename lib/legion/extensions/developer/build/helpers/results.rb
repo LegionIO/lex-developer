@@ -89,7 +89,7 @@ module Legion
               digest = @assignment[:factory_receipt_digest]
               return {} if reference.nil? && digest.nil?
 
-              @owner.reject!(reason: :factory_receipt_contract_unavailable) unless reference.is_a?(String) && digest.is_a?(String)
+              @owner.reject!(reason: :factory_receipt_contract_unavailable) unless selected_factory_receipt?(reference: reference, digest: digest)
 
               material = @owner.read_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], reference: reference,
                                               digest: digest, role: 'factory_receipt', task_context: @task_context)
@@ -99,9 +99,30 @@ module Legion
               @owner.reject!(reason: :factory_receipt_contract_unavailable) unless valid_factory_receipt?(receipt: receipt)
               Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: receipt[:coverage])
               {
+                terminal_selection: 'factory_receipt', terminal_selection_ref: @assignment[:terminal_selection_ref],
+                terminal_selection_digest: @assignment[:terminal_selection_digest],
                 factory_receipt_ref: reference, factory_receipt_digest: digest,
                 project_report_ref: receipt[:project_report_ref], project_report_digest: receipt[:project_report_digest], coverage: receipt[:coverage]
               }
+            end
+
+            def selected_factory_receipt?(reference:, digest:, **)
+              return false unless reference.is_a?(String) && digest.is_a?(String) && @assignment[:terminal_selection] == 'factory_receipt'
+
+              selection_ref = @assignment[:terminal_selection_ref]
+              selection_digest = @assignment[:terminal_selection_digest]
+              return false unless selection_ref.is_a?(String) && selection_digest.is_a?(String)
+
+              material = @owner.read_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], reference: selection_ref,
+                                              digest: selection_digest, role: 'terminal_selection', task_context: @task_context)
+              return false unless material[:success] && Digest::SHA256.hexdigest(material[:material]) == selection_digest
+
+              selection = Legion::Extensions::Developer::Helpers::ProjectSchema.json_load(material[:material])
+              selection.is_a?(Hash) && selection[:claim] == 'terminal_selection' && selection[:target] == 'factory_receipt' &&
+                selection[:candidate_ref] == @candidate[:reference] && selection[:candidate_digest] == @candidate[:digest]
+            rescue Legion::JSON::ParseError => e
+              handle_exception(e, level: :warn, operation: :developer_factory_selection)
+              false
             end
 
             def valid_factory_receipt?(receipt:, **)

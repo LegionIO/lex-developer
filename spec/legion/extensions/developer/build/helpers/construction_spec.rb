@@ -73,4 +73,40 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Construction do
                               candidate_ref: 'candidate-1', candidate_digest: acknowledgement[:digest], effect: receipt)
     expect(result).not_to have_key(:next)
   end
+
+  context 'with a selected optional Factory terminal' do
+    let(:selection) do
+      { target: 'factory_receipt', next_stage: 'factory-receipt-1', assessment_ref: 'assessment-1', assessment_digest: 'h' * 64 }
+    end
+    let(:selection_document) do
+      {
+        schema: 1, claim: 'terminal_selection', project_ref: 'project-1', request_ref: 'request-1', request_revision: 1,
+        request_digest: 'b' * 64, scope_ref: 'scope-1', construction_policy: 'artifact_only', candidate_ref: 'candidate-1',
+        candidate_digest: acknowledgement[:digest], target: 'factory_receipt', next_stage: 'factory-receipt-1',
+        assessment_ref: 'assessment-1', assessment_digest: 'h' * 64
+      }
+    end
+    let(:selection_bytes) { Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: selection_document) }
+    let(:selection_acknowledgement) do
+      { success: true, reference: 'selection-1', digest: Digest::SHA256.hexdigest(selection_bytes), byte_length: selection_bytes.bytesize }
+    end
+    let(:assignment) do
+      super().merge(next_stage: 'factory-receipt-1', terminal_selection: selection,
+                    outputs: super()[:outputs].merge(terminal_selection: { reference: 'selection-1', role: 'terminal_selection', max_bytes: 10_000,
+                                                                             expected_absence: true }))
+    end
+
+    before do
+      allow(owner).to receive(:commit_material).and_return(acknowledgement, selection_acknowledgement)
+    end
+
+    it 'commits the immutable selection fact without invoking Factory' do
+      proposal = { format: 'whole_file', edits: candidate[:diff] }
+
+      result = described_class.new(**arguments, proposal: proposal).construct
+
+      expect(result).to include(terminal_selection: 'factory_receipt', terminal_selection_ref: 'selection-1',
+                                terminal_selection_digest: selection_acknowledgement[:digest], reason: :invalid_manifest)
+    end
+  end
 end

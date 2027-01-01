@@ -76,9 +76,22 @@ RSpec.describe Legion::Extensions::Developer::Runners::Results do
       end
       let(:factory_bytes) { Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: factory_receipt) }
       let(:factory_digest) { Digest::SHA256.hexdigest(factory_bytes) }
-      let(:assignment) { super().merge(factory_receipt_ref: 'factory-receipt-1', factory_receipt_digest: factory_digest) }
+      let(:terminal_selection) do
+        {
+          schema: 1, claim: 'terminal_selection', target: 'factory_receipt', candidate_ref: 'candidate-1', candidate_digest: candidate_digest,
+          project_ref: 'project-1', request_ref: 'request-1', request_revision: 1, request_digest: 'b' * 64, scope_ref: 'scope-1',
+          next_stage: 'factory-receipt-1'
+        }
+      end
+      let(:terminal_selection_bytes) { Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: terminal_selection) }
+      let(:terminal_selection_digest) { Digest::SHA256.hexdigest(terminal_selection_bytes) }
+      let(:assignment) do
+        super().merge(terminal_selection: 'factory_receipt', terminal_selection_ref: 'selection-1', terminal_selection_digest: terminal_selection_digest,
+                      factory_receipt_ref: 'factory-receipt-1', factory_receipt_digest: factory_digest)
+      end
       let(:result_document) do
-        super().merge(factory_receipt_ref: 'factory-receipt-1', factory_receipt_digest: factory_digest,
+        super().merge(terminal_selection: 'factory_receipt', terminal_selection_ref: 'selection-1', terminal_selection_digest: terminal_selection_digest,
+                      factory_receipt_ref: 'factory-receipt-1', factory_receipt_digest: factory_digest,
                       project_report_ref: 'report-1', project_report_digest: 'e' * 64, coverage: { covered: 1, total: 1 })
       end
 
@@ -86,6 +99,7 @@ RSpec.describe Legion::Extensions::Developer::Runners::Results do
         allow(owner).to receive(:read_material) do |reference:, **|
           case reference
           when 'candidate-1' then { success: true, material: candidate_bytes }
+          when 'selection-1' then { success: true, material: terminal_selection_bytes }
           when 'factory-receipt-1' then { success: true, material: factory_bytes }
           else acknowledgement.merge(material: result_bytes)
           end
@@ -95,7 +109,9 @@ RSpec.describe Legion::Extensions::Developer::Runners::Results do
       it 'preserves the selected Factory receipt and report lineage' do
         result = described_class.record(**arguments)
 
-        expect(result).to include(factory_receipt_ref: 'factory-receipt-1', factory_receipt_digest: factory_digest,
+        expect(result).to include(terminal_selection: 'factory_receipt', terminal_selection_ref: 'selection-1',
+                                  terminal_selection_digest: terminal_selection_digest, factory_receipt_ref: 'factory-receipt-1',
+                                  factory_receipt_digest: factory_digest,
                                   project_report_ref: 'report-1', project_report_digest: 'e' * 64, coverage: { covered: 1, total: 1 })
       end
     end
