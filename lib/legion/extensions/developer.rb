@@ -9,9 +9,12 @@ require 'legion/extensions/developer/helpers/change_parser'
 require 'legion/extensions/developer/helpers/prompt_builder'
 require 'legion/extensions/developer/helpers/repo_materializer'
 require 'legion/extensions/developer/helpers/feedback_summarizer'
+require 'legion/extensions/developer/build'
 require 'legion/extensions/developer/runners/developer'
 require 'legion/extensions/developer/runners/feedback'
 require 'legion/extensions/developer/runners/ship'
+require 'legion/extensions/developer/runners/requests'
+require 'legion/extensions/developer/runners/results'
 
 require 'legion/extensions/developer/transport/exchanges/developer'
 require 'legion/extensions/developer/transport/queues/developer'
@@ -28,7 +31,10 @@ module Legion
       extend Legion::Settings::Helper
 
       def self.default_settings(**)
-        { custody: { enabled: false, max_material_bytes: 1_048_576, max_manifest_entries: 1024 } }
+        {
+          custody: { enabled: false, max_material_bytes: 1_048_576, max_manifest_entries: 1024 },
+          build:   { enabled: false, service_enabled: false }
+        }
       end
 
       def self.data_required?(**)
@@ -37,6 +43,10 @@ module Legion
 
       def self.llm_required?(**)
         true
+      end
+
+      def self.build_enabled?(**)
+        settings[:build][:enabled] == true && settings[:build][:service_enabled] == true
       end
     end
   end
