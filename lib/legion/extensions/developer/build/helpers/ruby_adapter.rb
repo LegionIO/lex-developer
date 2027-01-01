@@ -1,7 +1,9 @@
 # frozen_string_literal: true
 
 require 'digest/sha2'
+require 'legion/extensions/codegen/helpers/method_body_editor'
 require 'legion/extensions/codegen/helpers/proposal'
+require 'legion/extensions/codegen/helpers/statement_editor'
 
 module Legion
   module Extensions
@@ -9,7 +11,9 @@ module Legion
       module Build
         module Helpers
           module RubyAdapter
+            include Legion::Extensions::Codegen::Helpers::MethodBodyEditor
             include Legion::Extensions::Codegen::Helpers::Proposal
+            include Legion::Extensions::Codegen::Helpers::StatementEditor
             extend self
 
             def inspect_project(assignment:, sources:, **)
@@ -34,18 +38,77 @@ module Legion
 
             def apply(assignment:, sources:, proposal:, **)
               return { success: false, reason: :unsupported_project } unless valid_assignment?(assignment: assignment) && valid_sources?(sources: sources)
-              unless proposal.is_a?(Hash) && proposal[:format] == 'whole_file' && proposal[:edits].is_a?(Array)
+              unless valid_proposal?(proposal: proposal)
                 return { success: false,
                          reason:  :invalid_proposal }
               end
 
-              ruby_sources = sources.select { |path, _| path.end_with?('.rb') }
-              result = apply_proposal(sources: ruby_sources, edits: proposal[:edits])
+              result = apply_format(sources: sources, proposal: proposal)
               return result unless result[:success]
 
-              revised = sources.merge(result[:sources])
               affected = proposal[:edits].map { |edit| edit[:path] }.sort
-              { success: true, sources: revised.freeze, manifest: manifest(sources: revised), diff: proposal[:edits], affected_paths: affected }
+              { success: true, sources: result[:sources].freeze, manifest: manifest(sources: result[:sources]), diff: proposal[:edits],
+affected_paths: affected }
+            end
+
+            def valid_proposal?(proposal:, **)
+              proposal.is_a?(Hash) && proposal[:format].is_a?(String) && proposal[:edits].is_a?(Array) && proposal[:edits].any?
+            end
+
+            def apply_format(sources:, proposal:, **)
+              case proposal[:format]
+              when 'whole_file' then apply_whole_file(sources: sources, edits: proposal[:edits])
+              when 'create' then apply_creates(sources: sources, edits: proposal[:edits])
+              when 'remove' then apply_removals(sources: sources, edits: proposal[:edits])
+              when 'method_body' then apply_method_bodies(sources: sources, edits: proposal[:edits])
+              when 'statement' then apply_statements(sources: sources, edits: proposal[:edits])
+              else { success: false, reason: :unsupported_edit }
+              end
+            end
+
+            def apply_whole_file(sources:, edits:, **)
+              ruby_sources = sources.select { |path, _| ruby_path?(path: path) }
+              result = apply_proposal(sources: ruby_sources, edits: edits)
+              result[:success] ? { success: true, sources: sources.merge(result[:sources]) } : result
+            end
+
+            def apply_creates(sources:, edits:, **)
+              valid = edits.all? { |edit| ruby_path?(path: edit[:path]) && valid_text?(value: edit[:content]) && !sources.key?(edit[:path]) }
+              return { success: false, reason: :invalid_proposal } unless valid
+
+              { success: true, sources: sources.merge(edits.to_h { |edit| [edit[:path], edit[:content]] }) }
+            end
+
+            def apply_removals(sources:, edits:, **)
+              return { success: false, reason: :invalid_proposal } unless edits.all? { |edit| sources[edit[:path]] == edit[:before] }
+
+              { success: true, sources: sources.except(*edits.map { |edit| edit[:path] }) }
+            end
+
+            def apply_method_bodies(sources:, edits:, **)
+              apply_editor_edits(sources: sources, edits: edits) do |working, edit|
+                edit_method_body(sources: working, path: edit[:path], source_sha256: edit[:source_sha256], method_body: edit[:method_body], edit: edit[:edit])
+              end
+            end
+
+            def apply_statements(sources:, edits:, **)
+              apply_editor_edits(sources: sources, edits: edits) do |working, edit|
+                edit_statement(sources: working, region: edit[:region], statement_id: edit[:statement_id], operation: edit[:operation], code: edit[:code])
+              end
+            end
+
+            def apply_editor_edits(sources:, edits:, **)
+              working = sources
+              edits.each do |edit|
+                outcome = yield(working, edit)
+                return outcome unless outcome[:success]
+
+                applied = apply_proposal(sources: working.select { |path, _| ruby_path?(path: path) }, edits: [outcome[:edit]])
+                return applied unless applied[:success]
+
+                working = working.merge(applied[:sources])
+              end
+              { success: true, sources: working }
             end
 
             def valid_assignment?(assignment:, **)
@@ -56,6 +119,14 @@ module Legion
               sources.is_a?(Hash) && sources.any? && sources.all? do |path, bytes|
                 path.is_a?(String) && path.match?(%r{\A(?:[\w.-]+/)*[\w.-]+\z}) && bytes.is_a?(String) && bytes.valid_encoding?
               end
+            end
+
+            def ruby_path?(path:, **)
+              path.is_a?(String) && path.match?(%r{\A(?:[\w.-]+/)*[\w.-]+\.rb\z})
+            end
+
+            def valid_text?(value:, **)
+              value.is_a?(String) && value.valid_encoding?
             end
 
             def manifest(sources:, **)
