@@ -42,8 +42,10 @@ module Legion
                          remote_invocable: true, mcp_exposed: false, idempotent: true
             end
 
-            def construct(scope_ref:, operation_id:, input_ref:, input_digest:, **)
-              hold(scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest, action: 'construct')
+            def construct(scope_ref:, operation_id:, input_ref:, input_digest:, proposal: nil, **)
+              Legion::Extensions::Developer::Build::Helpers::Construction.new(
+                scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest, proposal: proposal
+              ).construct
             end
 
             def observe(scope_ref:, operation_id:, input_ref:, input_digest:, **)

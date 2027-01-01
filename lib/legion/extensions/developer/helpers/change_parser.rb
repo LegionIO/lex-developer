@@ -22,6 +22,26 @@ module Legion
             changes.map { |c| c[:path] }
           end
 
+          def parse_proposal(content:, format:, **)
+            proposal = json_load(content)
+            return { success: false, reason: :invalid_proposal } unless proposal.is_a?(Hash) && proposal.keys.sort == %i[edits format]
+            return { success: false, reason: :unsupported_format } unless format == 'whole_file' && proposal[:format] == format
+            return { success: false, reason: :invalid_proposal } unless proposal[:edits].is_a?(Array) && proposal[:edits].any?
+
+            paths = proposal[:edits].map do |edit|
+              return { success: false, reason: :invalid_proposal } unless edit.is_a?(Hash) && edit.keys.sort == %i[after before path] &&
+                                                                          edit.values.all? { |value| value.is_a?(String) && value.valid_encoding? }
+
+              edit[:path]
+            end
+            return { success: false, reason: :duplicate_path } unless paths.uniq.size == paths.size
+
+            { success: true, proposal: proposal }
+          rescue Legion::JSON::ParseError => e
+            handle_exception(e, level: :warn, operation: :parse_construction_proposal)
+            { success: false, reason: :invalid_proposal }
+          end
+
           def extract_file_change(block)
             lines = block.lines
             first_line = lines.first&.strip
