@@ -176,10 +176,7 @@ module Legion
           def custody(task_context:, **)
             reject!(reason: :custody_unavailable) unless settings&.dig(:custody, :enabled) == true
             tenant(task_context: task_context)
-            unless defined?(Legion::Extensions::Developer::Data::Model::DeveloperRequest) &&
-                   Legion::Extensions::Developer::Data::Model::DeveloperRequest.available?
-              reject!(reason: :custody_unavailable)
-            end
+            reject!(reason: :custody_unavailable) unless Legion::Extensions::Developer::Data::Model::DeveloperRequest.available?
             log.debug 'Developer custody operation using the active named data owner'
             yield
           rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e

@@ -41,7 +41,7 @@ module Legion
             raise ArgumentError, "work_item is nil in #{__method__}" if work_item.nil?
 
             max = work_item.dig(:config, :implementation, :max_iterations) ||
-                  Legion::Settings.dig(:fleet, :implementation, :max_iterations) || 5
+                  Legion::Settings[:fleet][:implementation][:max_iterations]
 
             current_attempt = work_item[:pipeline][:attempt] || 0
             escalating = current_attempt >= max - 1

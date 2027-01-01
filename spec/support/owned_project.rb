@@ -66,7 +66,7 @@ RSpec.shared_context 'an owned candidate project' do
       raise 'controlled checkout fixture identity unavailable' unless identity[:success] && identity[:clean]
 
       @owned_base = identity[:head]
-      Legion::Settings.with_overlay(fleet: { workspace: { worktree_base: File.realpath(directory), repo_base: File.join(File.realpath(directory), 'repos') } }) { example.run }
+      Legion::Settings.with_overlay(fleet: { workspace: { worktree_base: File.realpath(directory), base_dir: File.join(File.realpath(directory), 'repos') } }) { example.run }
     end
   ensure
     original&.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }

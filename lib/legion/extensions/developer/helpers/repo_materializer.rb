@@ -41,7 +41,7 @@ module Legion
           def cache_namespace = ''
 
           def repo_cache_path(owner:, name:, **)
-            base = Legion::Settings[:fleet]&.dig(:workspace, :repo_base) || File.join(Dir.home, '.legionio', 'fleet', 'repos')
+            base = File.expand_path(Legion::Settings[:fleet][:workspace][:base_dir])
             File.join(base, owner, name)
           end
 

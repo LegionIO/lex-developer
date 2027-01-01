@@ -81,11 +81,11 @@ module Legion
           end
 
           def max_thinking_budget
-            Legion::Settings.dig(:fleet, :llm, :thinking_budget_max_tokens) || 64_000
+            Legion::Settings[:fleet][:llm][:thinking_budget_max_tokens]
           end
 
           def base_thinking_budget
-            Legion::Settings.dig(:fleet, :llm, :thinking_budget_base_tokens) || 16_000
+            Legion::Settings[:fleet][:llm][:thinking_budget_base_tokens]
           end
 
           def format_files_to_modify(files)

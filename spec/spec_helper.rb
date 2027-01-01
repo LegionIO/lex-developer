@@ -2,6 +2,7 @@
 
 require 'bundler/setup'
 require 'legion'
+require 'legion/fleet/settings'
 require 'json'
 require 'legion/logging'
 require 'legion/json'
@@ -80,5 +81,9 @@ RSpec.configure do |config|
     Legion::Cache.flush
     allow(Legion::LLM::Prompt).to receive(:dispatch).and_return(synthetic_model_reply)
     allow(Legion::Extensions::Exec::Helpers::Worktree).to receive(:remove).and_return(success: true)
+  end
+
+  config.around do |example|
+    Legion::Settings.with_overlay(fleet: Legion::Fleet::Settings::FLEET_DEFAULTS) { example.run }
   end
 end

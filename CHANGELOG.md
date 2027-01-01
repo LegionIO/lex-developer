@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.9] - 2027-01-01
+
+### Fixed
+- Read Fleet-owned thinking, implementation, and workspace defaults through their canonical settings paths without local fallback values.
+- Load the native Developer request model directly when custody is enabled, preserving the existing unavailable response when its owner is not ready.
+
 ## [0.1.8] - 2026-12-31
 
 ### Fixed
