@@ -73,11 +73,13 @@ module Legion
             supplied = task_context || {}
             reject!(reason: :tenant_scope_unavailable) unless native.is_a?(Hash) && supplied.is_a?(Hash)
             %i[tenant_id task_id parent_id master_id function_id chain_id relationship_id entry_binding principal_id principal_type
-               originating_principal_id originating_principal_type principal_source principal_authenticated].each do |key|
+               originating_principal_id originating_principal_type principal_source principal_authenticated operation_owner].each do |key|
               next unless native.key?(key) && supplied.key?(key) && native[key] != supplied[key]
 
-              reject!(reason: if %i[tenant_id principal_id principal_type principal_source principal_authenticated].include?(key)
+              reject!(reason: if key == :tenant_id
                                 :tenant_scope_unavailable
+                              elsif %i[principal_id principal_type principal_source principal_authenticated operation_owner].include?(key)
+                                :owner_scope_unavailable
                               else
                                 :effect_conflict
                               end)

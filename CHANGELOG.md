@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.1.13] - 2027-01-01
+## [0.1.14] - 2027-01-01
 
 ### Added
 - Add explicit static Python artifact support with complete declared create, replace, and remove edits; Python execution remains gated by Exec's pinned public runtime boundary.
@@ -8,6 +8,14 @@
 
 ### Changed
 - Select explicit Ruby/Python adapters through Construction while retaining legacy Ruby assignments, and choose Exec's existing Python manifest helper only for declared Python observations.
+
+## [0.1.13] - 2027-01-01
+
+### Added
+- Admit default-open LOCAL custody through Host-injected resolved process-owner context, with durable owner-key isolation and no tenant or Tasker handoff.
+
+### Changed
+- Preserve the existing verified-caller LOCAL owner path when Host authentication is enabled; reject mixed, unmarked, fleet-bound, and caller-tenant contexts.
 
 ## [0.1.12] - 2027-01-01
 
