@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.1.9] - 2027-01-01
+
+### Fixed
+- Read Fleet-owned thinking, implementation, and workspace defaults through their canonical settings paths without local fallback values.
+- Load the native Developer request model directly when custody is enabled, preserving the existing unavailable response when its owner is not ready.
+
+## [0.1.8] - 2026-12-31
+
+### Fixed
+- Recover an already committed declared material output after a lost acknowledgement through the existing required `read_material(digest:)` keyword, accepting explicit nil only for its original bound admitted or uncertain material intent.
+- Return the actual verified digest and byte length for that read-only recovery; keep ordinary known-digest lookup results unchanged and reject missing input/source commitments or stale native intent.
+
+## [0.1.7] - 2026-12-31
+
+### Fixed
+- Use the native `Legion::Extensions::Developer::Data::Model` namespace and inherited model discovery instead of the newly introduced singleton selector.
+- Match model file names to their existing static class names; document the direct Ruby constant and require-path changes without aliases.
+- Preserve existing tables, schema, IDs, associations and ProjectRequest/runner/Client call contracts.
+
+## [0.1.6] - 2026-12-31
+
+### Changed
+- Use direct named-model custody statements and truthful affected-row checks without application transactions or row locks; business helpers consume verified plain records.
+- Move implementation and shipping orchestration to their non-runner owners while preserving the fleet runner API and historical positional helpers.
+- Restore shared lint checks, native cache/JSON helpers, operational logging and keyword forwarding throughout the repository.
+- Require actual native materialization and shipping receipts; preserve optional Audit, approvals and uncertain custody without automatic repetition or cleanup.
+- Keep custody disabled when native extension settings are not yet built, and honor native Data readiness.
+- Preserve explicit consent denial and unmet notification conditions; keep the genuine pending resume payload with its approval owner.
+- Preflight shipping workspace identity through native Exec before provider effects; require its contained materialization/reuse contract.
+- Exercise custody assertions through fresh native data-owner startup without manual database or model rebinding.
+
+## [0.1.5] - 2026-12-31
+
+### Fixed
+- Preserve native add, commit, push and pull-request outcomes; hold uncertain publication instead of repeating authoring.
+- Use the actual owned workspace and verified registered repository destination, with bounded native writes and readback.
+- Derive optional candidate verification bindings from pinned project material and the resulting commit while retaining independent project checks.
+- Extract pull-request identity from the native GitHub response envelope and reobserve reused PRs against the actual produced head.
+- Hold source/provider-instance mismatches before generation instead of sending a request to the default public endpoint.
+
 ## [0.1.4] - 2026-12-31
 
 ### Fixed

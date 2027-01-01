@@ -5,11 +5,12 @@ module Legion
     module Developer
       module Helpers
         module FeedbackSummarizer
+          include Legion::Extensions::Helpers::Lex
           extend self
 
           DEFAULT_MAX_ENTRIES = 3
 
-          def summarize(feedback_history:, max_entries: DEFAULT_MAX_ENTRIES)
+          def summarize(feedback_history:, max_entries: DEFAULT_MAX_ENTRIES, **)
             return feedback_history if feedback_history.size <= max_entries
 
             unique_issues = extract_unique_issues(feedback_history: feedback_history)
@@ -26,11 +27,11 @@ module Legion
             [summary_entry]
           end
 
-          def needs_summarization?(feedback_history:, threshold: 2)
+          def needs_summarization?(feedback_history:, threshold: 2, **)
             feedback_history.size >= threshold
           end
 
-          def extract_unique_issues(feedback_history:)
+          def extract_unique_issues(feedback_history:, **)
             feedback_history
               .flat_map { |entry| Array(entry[:issues]) }
               .uniq

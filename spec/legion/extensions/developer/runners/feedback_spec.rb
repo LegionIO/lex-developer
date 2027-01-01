@@ -1,14 +1,16 @@
 # frozen_string_literal: true
 
 RSpec.describe Legion::Extensions::Developer::Runners::Feedback do
+  include_context 'an owned candidate project'
   let(:work_item) do
     {
-      work_item_id: 'uuid-fb-001',
+      work_item_id: 'candidate-1',
+      repo_url:     fixture_url,
       source:       'github',
-      source_ref:   'LegionIO/lex-exec#42',
+      source_ref:   'example/ruby#42',
       title:        'Fix sandbox timeout on macOS',
       description:  'The exec sandbox times out after 30s',
-      repo:         { owner: 'LegionIO', name: 'lex-exec', default_branch: 'main', language: 'ruby' },
+      repo:         { owner: 'example', name: 'ruby', default_branch: 'main', language: 'ruby' },
       config:       {
         priority:             :medium,
         complexity:           :moderate_feature,
@@ -34,7 +36,7 @@ RSpec.describe Legion::Extensions::Developer::Runners::Feedback do
         review_result:    { verdict: 'rejected', issues: ['Missing error handling'] },
         changes:          nil,
         pr_number:        nil,
-        branch_name:      nil,
+        branch_name:      fixture_branch,
         context_ref:      nil
       }
     }

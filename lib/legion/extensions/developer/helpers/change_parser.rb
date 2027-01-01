@@ -5,23 +5,22 @@ module Legion
     module Developer
       module Helpers
         module ChangeParser
+          include Legion::Extensions::Helpers::Lex
           extend self
 
           FILE_COMMENT_PATTERN = /\A#\s*file:\s*(.+)\z/
           CODE_BLOCK_PATTERN = /```\w*\n(.*?)```/m
 
-          def parse(content:)
+          def parse(content:, **)
             return [] if content.nil? || content.strip.empty?
 
             blocks = content.scan(CODE_BLOCK_PATTERN).flatten
             blocks.filter_map { |block| extract_file_change(block) }
           end
 
-          def file_paths_only(changes:)
+          def file_paths_only(changes:, **)
             changes.map { |c| c[:path] }
           end
-
-          private
 
           def extract_file_change(block)
             lines = block.lines

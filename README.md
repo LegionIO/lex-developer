@@ -33,8 +33,29 @@ publish work or schedule a successor. The existing work-item runners remain avai
 Version 0.1.3 also recovers the identical stored effect winner after a lost conditional
 update, preserving its original receipt and generation.
 
+Version 0.1.7 follows the established extension Data namespace and inherited native
+model discovery, without a singleton `models_class` override. Direct Ruby references
+from published 0.1.4 and the prior 0.1.6 candidate must be updated:
+
+| Before | From 0.1.7 |
+|---|---|
+| `Legion::Data::Model::Developer::DeveloperRequest` | `Legion::Extensions::Developer::Data::Model::DeveloperRequest` |
+| `Legion::Data::Model::Developer::DeveloperMaterial` | `Legion::Extensions::Developer::Data::Model::DeveloperMaterial` |
+| `Legion::Data::Model::Developer::DeveloperEffect` | `Legion::Extensions::Developer::Data::Model::DeveloperEffect` |
+
+No compatibility aliases are installed. Model files now match their existing static
+class names: `data/models/developer_request.rb`, `developer_material.rb` and
+`developer_effect.rb`, replacing `request.rb`, `material.rb` and `effect.rb`. Update
+individual model require paths if used; ordinary native discovery requires no change.
+The standard consumer API remains
+`Legion::Extensions::Developer::Helpers::ProjectRequest`, with unchanged method
+signatures, result fields and native `reopen` arguments. The same static class names
+continue to infer the existing `developer_*` tables. Schema001, IDs, associations,
+store selection and persisted bytes are unchanged; no data migration accompanies
+this Ruby namespace and file-path correction.
+
 Native extension Data discovery applies migration 001 and loads the named
-`Legion::Data::Model::Developer::{DeveloperRequest,DeveloperMaterial,DeveloperEffect}` models. Keep its additive
+`Legion::Extensions::Developer::Data::Model::{DeveloperRequest,DeveloperMaterial,DeveloperEffect}` models. Keep its additive
 tables when reversing a package upgrade. Custody is disabled by default:
 
 ```ruby
@@ -45,19 +66,49 @@ Configure this under `extensions.developer` through normal host settings. Enabli
 custody requires native Data. Every operation requires an unambiguous existing
 `tenant_id` in native task context. Business request data cannot replace it. Missing
 scope returns `tenant_scope_unavailable`; missing or disabled storage returns
-`custody_unavailable`. Storage exceptions use native exception handling.
+`custody_unavailable`. Storage exceptions use native exception handling. Version 0.1.6 keeps scoped selection and conditional writes
+inside those existing named models; business
+helpers receive verified ordinary records and never receive a database or dataset.
+Migration001 and the published model APIs remain intact. Application transactions,
+explicit row locks and contention management are absent. Each write commits independently:
+if a later material conflicts or storage fails, earlier committed request/material
+identities remain. A successful request lookup does not prove all declared materials
+are present; each material read verifies its own exact identity and bytes. Errors do
+not imply rollback of earlier writes.
 
 `Legion::Extensions::Developer::Helpers::ProjectRequest` exposes these keyword APIs:
 
 | Operation | Purpose |
 |---|---|
-| `record_request` | Atomically commit immutable schema-1 request bytes and `initial_materials`. |
+| `record_request` | Commit immutable schema-1 request bytes and each initial material through named-model writes. |
 | `resolve_request` | Read an exact bound revision; an unbound read with multiple revisions refuses as ambiguous. |
 | `resolve_assignment` | Verify the declared action, immutable input, native function and predecessor evidence. |
 | `read_material` | Read declared typed material and verify its exact length and digest. |
 | `effect` | Read effect evidence; a successful missing-row read alone means `absent`. |
 | `commit_effect` | Compare and commit an external-effect transition. |
 | `commit_material` | Commit one declared output slot, replaying identical bytes. |
+
+From version 0.1.8, `read_material` still requires the `digest:` keyword. An explicit
+`nil` can recover only an already committed, unique declared output slot with its exact
+role, original tenant/request/operation and native task/assignment binding, backed by
+the same admitted or uncertain `material` effect intent. It cannot read input/source
+material without its known digest, choose a newer request, create output or complete
+an effect. Recovery returns the actual verified stored `digest` and `byte_length`
+alongside the bytes and reference. Ordinary known-digest reads keep their existing
+result fields and need no effect admission.
+
+Pure assessment has no invented process/model effect. Its observable effect is a real
+material-owner write: record admitted intent with nil identity, call `commit_material`,
+then record submitted only after its genuine acknowledgement. Use the returned material
+reference as identity and its exact `{ success, reference, digest, byte_length }` as
+`observed_result`. Verify the eligible material bytes through `read_material` before
+committing completed. If the acknowledgement is lost, recover that same output from
+the original intent; never repeat a judgment or fabricate a receipt. All effect CAS
+updates use the previous effect result's `generation` and `transition_digest`, not the
+artifact digest. The completed effect receipt is the predecessor of a later canonical
+`assignment` material; outgoing handoff fields remain outside that effect payload.
+Actual floating-point assessment values can remain in opaque result material bytes;
+canonical request/effect/assignment payloads still reject every Float, including 1.0.
 
 A request contains `schema: 1`, `project_ref`, `request_ref`, positive
 `request_revision`, `scope_ref`, `request_kind` (`construct`, `consume` or
@@ -75,7 +126,7 @@ task_context: nil, initial_materials: [], **)`. Initial revision 1 expects `nil`
 each successor revision expects its immediate predecessor. The result includes
 the exact `request_revision`, `request_digest`, `scope_ref`, and native Request-row
 `invocation_ref`/`invocation_digest`. Reopen that row with
-`Legion::Data::Model::Developer::DeveloperRequest.reopen(invocation_ref:, invocation_digest:,
+`Legion::Extensions::Developer::Data::Model::DeveloperRequest.reopen(invocation_ref:, invocation_digest:,
 task_context:)`. Native task admission is a separate later integration.
 
 Optional source manifests declare schema, positive revision, ordered entries
@@ -116,13 +167,33 @@ before a successor assignment; after interruption, reuse both commitments.
 
 Materializes the target repo into a worktree, generates code via LLM, applies file changes, commits, pushes, and opens a draft PR.
 
+Version 0.1.5 requires native Exec 0.1.26 and GitHub 0.3.19. Version 0.1.6
+requires Exec 0.1.27 for native task-ID containment before materialization, reuse
+or shipping effects, and Data 1.6.6 for native readiness. Invalid workspace IDs
+raise the native ArgumentError before model/provider access; legitimate integer,
+UUID and single-component identifiers retain the existing API. Supply the independent
+`repo_url` consistently with `repo.owner` and `repo.name`. An existing
+`pipeline.branch_name` reuses its configured workspace. Native checkout observations
+verify the branch and repository; a cached branch label is never a filesystem path.
+Publication uses the actual matching registered push remote. Missing or ambiguous
+repository identity holds the operation before generation.
+This existing pipeline uses the native client's public GitHub endpoint. Its source
+must match that instance and normal HTTPS or Git SSH port, without credentials in
+the payload URL. Those two documented transports are equivalent only for the same
+verified public repository; the actual registered remote must be unambiguous.
+An unmatched Enterprise instance is explicitly unsupported before
+generation or provider access. Existing owner-configured native Enterprise clients
+retain their own API; this pipeline adds no client registry or endpoint selection.
+
 ```ruby
 result = Legion::Extensions::Developer::Runners::Developer.implement(
   work_item: {
     work_item_id: 'uuid-001',
-    source_ref:   'LegionIO/lex-exec#42',
+    repo_url:     'https://github.com/example/ruby.git',
+    branch:       'fleet/fix-ruby-42',
+    source_ref:   'example/ruby#42',
     title:        'Fix sandbox timeout on macOS',
-    repo:         { owner: 'LegionIO', name: 'lex-exec', default_branch: 'main', language: 'ruby' },
+    repo:         { owner: 'example', name: 'ruby', default_branch: 'main', language: 'ruby' },
     config: {
       estimated_difficulty: 0.5,
       implementation: { max_iterations: 5 },
@@ -144,10 +215,50 @@ result = Legion::Extensions::Developer::Runners::Developer.implement(
 
 result[:success]                              # => true
 result[:work_item][:pipeline][:stage]         # => 'implemented'
-result[:work_item][:pipeline][:branch_name]   # => 'fleet/fix-lex-exec-42'
+result[:work_item][:pipeline][:branch_name]   # => 'fleet/fix-ruby-42'
 result[:work_item][:pipeline][:pr_number]     # => 99
 result[:work_item][:pipeline][:changes]       # => ['lib/sandbox.rb', 'spec/sandbox_spec.rb']
 ```
+
+For source-bound verification, optionally include `work_item[:verification_binding]`
+using the existing native Exec binding keys:
+
+| Fields | Project-owned input |
+|---|---|
+| `project_ref`, `scope_ref`, `operation_id` | Existing project and verification identity. |
+| `implementation_ref` | Full pinned baseline commit. |
+| `manifest`, `source_set_digest` | Complete intended baseline material, including unchanged paths and project check sources, in native `SourceManifest` form. |
+| `check_contract_ref`, `check_contract_digest`, `check_contract` | Independently supplied check commitment and exact JSON bytes. The native contract declares complete RSpec example IDs and RuboCop paths. |
+
+Developer preserves the input, project references and check bytes. Its returned work
+item carries a distinct derived binding with exact authored material and the observed
+resulting commit, plus the immutable original `base_ref`. Validator receives that same
+work item through the ordinary result path. Existing unbound authoring remains available
+without creating a verification binding.
+
+Native per-file receipts verify original-content expectations and final bytes. A failed
+write/add/commit preserves existing partial material for reconciliation. An uncertain
+push or PR observation returns a held work item; keep that result and reconcile the
+actual effect before resubmission. Developer performs no automatic rollback over
+uncertain or concurrently changed state. Workspace approval and exclusive custody
+remain the caller's existing responsibility. PR observation records association with
+the produced head; Validator owns the requested validation decision.
+
+The controlled integration fixture exercises real temporary Git history, native writes,
+source commitments and the actual Developer-to-Validator handoff. HTTP, model output,
+outbound push and project-child execution are controlled test boundaries. It provides
+no live project, provider, publication, deployment or exactly-once delivery evidence.
+Native candidate verification also checks checkout cleanliness after project checks.
+Projects with tracked mutable test outputs can remain unassessed; this release
+preserves those files and performs no automatic cleanup over them.
+
+The separate data-owner lifecycle fixture uses native shared-catalog migrations,
+model discovery and `Developer.build_data` against one owned synthetic SQLite file.
+After explicit schema bootstrap, a fresh ordinary-agent process reopens two tenants'
+request revisions, binary material and synthetic effect receipts by the exact committed
+identities. Both starts retain disabled custody; enabling occurs only inside scoped
+test overlays. This adds local lifecycle coverage and performs no configured live-store
+read, automatic activation or deployed persistence acceptance.
 
 The thinking budget scales with attempt number: 16K tokens on attempt 0, doubling each round up to 64K.
 
@@ -189,12 +300,21 @@ result[:work_item][:pipeline][:stage]        # => 'escalated'
 
 #### `finalize(work_item:, **)`
 
-Finalizes a validated work item: checks consent, marks the draft PR ready for review, adds labels, posts a summary comment, removes the worktree, clears Redis refs, and writes an audit record.
+Finalizes a validated work item: checks consent, marks the draft PR ready for review,
+adds labels and posts a summary through the actual native GitHub client. It verifies
+the native responses before cleanup. A selected synchronous Audit owner must return
+its committed audit result; Audit remains optional when it is not loaded. Worktree
+and shared fleet cache cleanup follow successful publication and selected audit.
+Unknown publication, approval, audit or cleanup returns a held result; a
+`shipping_uncertain` work item requires reconciliation before resubmission. The
+existing public-GitHub source/client matching rule also applies here.
 
 ```ruby
 result = Legion::Extensions::Developer::Runners::Ship.finalize(
   work_item: {
     work_item_id: 'uuid-001',
+    repo_url:     'https://github.com/LegionIO/lex-exec.git',
+    repo:         { owner: 'LegionIO', name: 'lex-exec' },
     source_ref:   'LegionIO/lex-exec#42',
     config: {
       escalation: { consent_domain: 'fleet.shipping' }
@@ -213,7 +333,19 @@ result[:success]                        # => true
 result[:work_item][:pipeline][:stage]   # => 'shipped'
 ```
 
-If the consent domain requires human approval, `finalize` suspends itself and submits to the approval queue:
+If the optional native Consent owner returns consult/human_only with no permission,
+`finalize` submits only to the genuine pending approval owner. The returned pending
+work item carries no resume marker; the supported resume payload stays with that
+owner until approval. Explicit denial and malformed replies hold with no provider
+or cleanup effects. `act_notify` remains `consent_notification_required`: the native
+Consent SDK provides no synchronous notification acknowledgement for this Ship path,
+so it is never treated as autonomy.
+
+The configured consent domain String is passed unchanged (default `fleet.shipping`);
+the optional native owner's unknown-domain default remains consult. If that optional
+owner is absent, the historical autonomous local convention remains available.
+
+Pending approval is reported as:
 
 ```ruby
 result[:awaiting_approval]   # => true
@@ -262,7 +394,13 @@ Legion::Extensions::Developer::Helpers::PromptBuilder.thinking_budget(attempt: 2
 
 ### `Helpers::RepoMaterializer`
 
-Generates deterministic branch names and stores them in Redis under `fleet:worktree:<work_item_id>`. In production, delegates repo clone/fetch to `lex-exec`'s `RepoMaterializer`.
+Generates deterministic branch names. `materialize` retains the historical scalar
+arguments and additionally requires the actual native `work_item:` with matching
+repository and task identity, plus an optional existing `credential_provider:`.
+It delegates to native Exec materialization and caches the returned branch only
+after a successful workspace receipt. Missing context returns
+`materialization_context_required`; no path-only success is fabricated. The ordinary
+implementation runner already uses native Exec directly.
 
 ```ruby
 Legion::Extensions::Developer::Helpers::RepoMaterializer.branch_name(
@@ -321,7 +459,7 @@ All settings read from `Legion::Settings.dig(:fleet, ...)`:
 
 | Key | Default | Description |
 |---|---|---|
-| `:fleet, :github, :token` | — | GitHub token for PR creation |
+| `:fleet, :github, :token` | — | Existing callable clone credential provider; API credentials remain native GitHub-owned |
 | `:fleet, :implementation, :max_iterations` | `5` | Max LLM attempts before escalation |
 | `:fleet, :feedback, :summarize_after` | `2` | Rounds before AALP summarization kicks in |
 | `:fleet, :llm, :thinking_budget_base_tokens` | `16_000` | Base thinking budget |
@@ -331,6 +469,15 @@ All settings read from `Legion::Settings.dig(:fleet, ...)`:
 ---
 
 ## Development
+
+Implementation and shipping orchestration live in their non-runner helper owners.
+The remotely discovered runner operations and existing transport bindings are
+unchanged. Full-suite custody scenarios and the two-process reopen fixture use
+native data-only startup in owned temporary stores, with explicit test overlays.
+They preserve tenant, binary material, revision, terminal and lost-CAS evidence;
+they do not establish the ordinary daemon's deployed store identity. Shipping
+fixtures control HTTP and selected optional-owner boundaries without live effects.
+
 
 ```bash
 bundle install

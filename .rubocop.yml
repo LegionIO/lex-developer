@@ -1,11 +1,13 @@
 inherit_gem:
   rubocop-legion: config/lex.yml
 
-Legion/Extension/RunnerReturnHash:
-  Enabled: false
+inherit_mode:
+  merge:
+    - Exclude
 
-Legion/HelperMigration/LoggingGuard:
-  Enabled: false
+AllCops:
+  Exclude:
+    - '.ci-dependencies/**/*'
 
 Style/ModuleFunction:
   EnforcedStyle: extend_self
