@@ -6,6 +6,9 @@ require 'tmpdir'
 RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
   let(:owner) { described_class }
   let(:context) do
+    { task_id: 41, principal_id: 'process-owner-a', principal_type: :human, principal_source: :process, operation_owner: :process }
+  end
+  let(:verified_context) do
     { task_id: 41, principal_id: 'human-owner-a', principal_type: :human, principal_source: :jwt, principal_authenticated: true }
   end
   let(:source) { "# frozen_string_literal: true\n\nmodule LocalCustodyProbe\nend\n" }
@@ -38,7 +41,14 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
     end
   end
 
-  describe 'authenticated local custody' do
+  describe 'local owner custody' do
+    it 'defaults LOCAL custody on while leaving fleet custody disabled' do
+      defaults = Legion::Extensions::Developer.default_settings
+
+      expect(defaults.dig(:custody, :local_enabled)).to be(true)
+      expect(defaults.dig(:custody, :enabled)).to be(false)
+    end
+
     it 'records, reopens, and preserves a local initial assignment across restart without an effect or fleet handoff' do
       recorded = owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
                                       expected_revision: nil, initial_materials: initial_materials, task_context: context)
@@ -59,10 +69,10 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(0)
     end
 
-    it 'isolates identical public request references by authenticated owner key' do
+    it 'isolates identical public request references by process owner key' do
       first = owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
                                    expected_revision: nil, initial_materials: initial_materials, task_context: context)
-      second_context = context.merge(principal_id: 'human-owner-b')
+      second_context = context.merge(principal_id: 'process-owner-b')
 
       expect(owner.resolve_request(project_ref: 'local-project', request_ref: 'local-request', task_context: second_context))
         .to include(success: false, reason: :unavailable_material)
@@ -72,10 +82,40 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       expect(Legion::Data::Model::Local::Developer::Request.on.count).to eq(2)
     end
 
-    it 'refuses unauthenticated, fleet-bound, and caller-tenant local requests without rows' do
-      unauthenticated = context.merge(principal_authenticated: false)
+    it 'preserves verified-caller ownership when Host authentication is enabled' do
+      process_row = owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                         expected_revision: nil, initial_materials: initial_materials, task_context: context)
+      verified_row = owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                          expected_revision: nil, initial_materials: initial_materials, task_context: verified_context)
+
+      expect(process_row).to include(success: true)
+      expect(verified_row).to include(success: true, request_digest: process_row[:request_digest])
+      expect(owner.resolve_request(project_ref: 'local-project', request_ref: 'local-request', task_context: context))
+        .to include(success: true, request_digest: process_row[:request_digest])
+      expect(owner.resolve_request(project_ref: 'local-project', request_ref: 'local-request', task_context: verified_context))
+        .to include(success: true, request_digest: verified_row[:request_digest])
+      expect(Legion::Data::Model::Local::Developer::Request.on.count).to eq(2)
+    end
+
+    it 'refuses unmarked, mixed-mode, service, fleet-bound, and caller-tenant local requests without rows' do
+      unmarked = context.except(:operation_owner)
       expect(owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
-                                  expected_revision: nil, initial_materials: initial_materials, task_context: unauthenticated))
+                                  expected_revision: nil, initial_materials: initial_materials, task_context: unmarked))
+        .to include(success: false, reason: :owner_scope_unavailable)
+
+      mixed_mode = context.merge(principal_authenticated: true)
+      expect(owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                  expected_revision: nil, initial_materials: initial_materials, task_context: mixed_mode))
+        .to include(success: false, reason: :owner_scope_unavailable)
+
+      false_authenticated = context.merge(principal_authenticated: false)
+      expect(owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                  expected_revision: nil, initial_materials: initial_materials, task_context: false_authenticated))
+        .to include(success: false, reason: :owner_scope_unavailable)
+
+      service = context.merge(principal_type: :service)
+      expect(owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                  expected_revision: nil, initial_materials: initial_materials, task_context: service))
         .to include(success: false, reason: :owner_scope_unavailable)
 
       fleet_bound = context.merge(tenant_id: 'workload-tenant')

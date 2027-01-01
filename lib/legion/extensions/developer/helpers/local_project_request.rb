@@ -8,19 +8,20 @@ module Legion
   module Extensions
     module Developer
       module Helpers
-        # LOCAL custody is an authenticated-owner store. It has no Tasker edge,
-        # fleet tenant, or fallback conversion into the fleet custody tables.
+        # LOCAL custody is partitioned by a Host-resolved owner. It has no Tasker
+        # edge, fleet tenant, or fallback conversion into the fleet custody tables.
         module LocalProjectRequest
           include Legion::Extensions::Helpers::Lex
           include Legion::Extensions::Developer::Helpers::ProjectSchema
           extend self
 
           LOCAL_OWNER_CONTEXT = 'lex-developer-local-custody-v1'
-          TRUSTED_SOURCES = %w[api jwt kerberos].freeze
+          AUTHENTICATED_SOURCES = %w[api jwt kerberos].freeze
+          LOCAL_PROCESS_OWNER = 'process'
 
           def local?(task_context: nil, **)
             context = operation_context(task_context: task_context)
-            local_candidate?(context: context) && trusted_principal?(context: context)
+            local_candidate?(context: context) && local_owner(context: context)
           rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e
             handle_exception(e, level: :debug, operation: :local_project_scope)
             false
@@ -128,8 +129,9 @@ module Legion
 
             context = operation_context(task_context: task_context)
             reject!(reason: :local_fleet_handoff_forbidden) unless no_fleet_handoff?(context: context)
-            reject!(reason: :owner_scope_unavailable) unless trusted_principal?(context: context)
-            yield(owner_key(context: context))
+            owner = local_owner(context: context)
+            reject!(reason: :owner_scope_unavailable) unless owner
+            yield(owner_key(owner: owner))
           rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e
             handle_exception(e, level: :warn, operation: :local_project_custody)
             { success: false, reason: e.reason }
@@ -141,10 +143,31 @@ module Legion
             { success: false, reason: :invalid_manifest }
           end
 
-          def trusted_principal?(context:, **)
-            context[:principal_authenticated] == true && context[:principal_type].to_s == 'human' &&
-              TRUSTED_SOURCES.include?(context[:principal_source].to_s) && context[:principal_id].is_a?(String) &&
-              !context[:principal_id].empty? && context[:principal_id].bytesize <= 255
+          def local_owner(context:, **)
+            return verified_owner(context: context) if context[:principal_authenticated] == true
+            return unless !context.key?(:principal_authenticated) && context[:operation_owner].to_s == LOCAL_PROCESS_OWNER
+
+            process_owner(context: context)
+          end
+
+          def verified_owner(context:, **)
+            return unless context[:operation_owner].nil? && AUTHENTICATED_SOURCES.include?(context[:principal_source].to_s)
+
+            owner_from(context: context)
+          end
+
+          def process_owner(context:, **)
+            return unless context[:principal_source].to_s == LOCAL_PROCESS_OWNER
+
+            owner_from(context: context)
+          end
+
+          def owner_from(context:, **)
+            principal = context[:principal_id]
+            return unless context[:principal_type].to_s == 'human' && principal.is_a?(String) && principal.valid_encoding? &&
+                          principal.bytesize.between?(1, 255) && !principal.empty?
+
+            { principal_id: principal, principal_type: :human, principal_source: context[:principal_source].to_s }
           end
 
           def no_fleet_handoff?(context:, **)
@@ -152,10 +175,10 @@ module Legion
               context[:parent_id].nil? && context[:master_id].nil?
           end
 
-          def owner_key(context:, **)
+          def owner_key(owner:, **)
             Digest::SHA256.hexdigest(
-              bytes(value: { schema: 1, context: LOCAL_OWNER_CONTEXT, principal_id: context[:principal_id],
-                             principal_type: context[:principal_type].to_s, principal_source: context[:principal_source].to_s })
+              bytes(value: { schema: 1, context: LOCAL_OWNER_CONTEXT, principal_id: owner[:principal_id],
+                             principal_type: owner[:principal_type].to_s, principal_source: owner[:principal_source] })
             )
           end
 

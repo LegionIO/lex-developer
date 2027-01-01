@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.13] - 2027-01-01
+
+### Added
+- Admit default-open LOCAL custody through Host-injected resolved process-owner context, with durable owner-key isolation and no tenant or Tasker handoff.
+
+### Changed
+- Preserve the existing verified-caller LOCAL owner path when Host authentication is enabled; reject mixed, unmarked, fleet-bound, and caller-tenant contexts.
+
 ## [0.1.12] - 2027-01-01
 
 ### Added

@@ -74,8 +74,8 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
 
     it 'keeps trusted local custody out of Tasker even when its initial assignment is valid' do
       local_owner = double('local project request owner')
-      local_context = context.except(:tenant_id).merge(principal_id: 'human-owner-a', principal_type: :human,
-                                                       principal_source: :jwt, principal_authenticated: true)
+      local_context = context.except(:tenant_id).merge(principal_id: 'process-owner-a', principal_type: :human,
+                                                       principal_source: :process, operation_owner: :process)
       allow(described_class).to receive(:task_context).and_return(local_context)
       allow(Legion::Extensions::Developer::Helpers::LocalProjectRequest).to receive(:local_candidate?).with(task_context: local_context).and_return(true)
       allow(described_class).to receive(:owner).with(task_context: local_context).and_return(local_owner)
