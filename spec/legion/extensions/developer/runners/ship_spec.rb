@@ -92,9 +92,9 @@ RSpec.describe Legion::Extensions::Developer::Runners::Ship do
     end
 
     it 'clears Redis refs on completion' do
-      Legion::Cache.set("fleet:payload:#{work_item[:work_item_id]}", 'data')
-      Legion::Cache.set("fleet:context:#{work_item[:work_item_id]}", 'data')
-      Legion::Cache.set("fleet:worktree:#{work_item[:work_item_id]}", 'fleet/fix-lex-exec-42')
+      Legion::Cache.set("fleet:payload:#{work_item[:work_item_id]}", 'data', async: false)
+      Legion::Cache.set("fleet:context:#{work_item[:work_item_id]}", 'data', async: false)
+      Legion::Cache.set("fleet:worktree:#{work_item[:work_item_id]}", 'fleet/fix-lex-exec-42', async: false)
       runner.finalize(work_item: work_item)
       expect(Legion::Cache.get("fleet:payload:#{work_item[:work_item_id]}")).to be_nil
       expect(Legion::Cache.get("fleet:context:#{work_item[:work_item_id]}")).to be_nil
@@ -103,7 +103,7 @@ RSpec.describe Legion::Extensions::Developer::Runners::Ship do
 
     it 'clears dedup cache' do
       fp = Digest::SHA256.hexdigest("#{work_item[:source]}:#{work_item[:source_ref]}:#{work_item[:title]}")
-      Legion::Cache.set("fleet:active:#{fp}", '1')
+      Legion::Cache.set("fleet:active:#{fp}", '1', async: false)
       runner.finalize(work_item: work_item)
       expect(Legion::Cache.get("fleet:active:#{fp}")).to be_nil
     end
