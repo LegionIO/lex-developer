@@ -76,14 +76,14 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Construction do
 
   context 'with a selected optional Factory terminal' do
     let(:selection) do
-      { target: 'factory_receipt', next_stage: 'factory-receipt-1', assessment_ref: 'assessment-1', assessment_digest: 'h' * 64 }
+      { target: 'factory_receipt', next_stage: 'factory-receipt-1', assessment_ref: 'assessment-1', assessment_digest: 'f' * 64 }
     end
     let(:selection_document) do
       {
         schema: 1, claim: 'terminal_selection', project_ref: 'project-1', request_ref: 'request-1', request_revision: 1,
         request_digest: 'b' * 64, scope_ref: 'scope-1', construction_policy: 'artifact_only', candidate_ref: 'candidate-1',
         candidate_digest: acknowledgement[:digest], target: 'factory_receipt', next_stage: 'factory-receipt-1',
-        assessment_ref: 'assessment-1', assessment_digest: 'h' * 64
+        assessment_ref: 'assessment-1', assessment_digest: 'f' * 64
       }
     end
     let(:selection_bytes) { Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: selection_document) }
