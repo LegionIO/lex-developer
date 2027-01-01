@@ -49,7 +49,9 @@ module Legion
             end
 
             def observe(scope_ref:, operation_id:, input_ref:, input_digest:, **)
-              hold(scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest, action: 'observe')
+              Legion::Extensions::Developer::Build::Helpers::Observation.new(
+                scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest
+              ).observe
             end
 
             def hold(scope_ref:, operation_id:, input_ref:, input_digest:, action:, **)
