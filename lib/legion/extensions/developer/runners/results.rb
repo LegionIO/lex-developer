@@ -29,24 +29,9 @@ module Legion
           end
 
           def record(scope_ref:, operation_id:, input_ref:, input_digest:, **)
-            if Legion::Extensions::Developer.build_enabled?
-              resolved = Legion::Extensions::Developer::Build::Helpers::Assignment.resolve(
-                scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest, action: 'result'
-              )
-              reason = resolved[:success] ? :workflow_unavailable : resolved[:reason] || :assignment_unavailable
-            else
-              reason = :workflow_unavailable
-            end
-
-            unavailable(scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest, reason: reason)
-          end
-
-          def unavailable(scope_ref:, operation_id:, input_ref:, input_digest:, reason:, **)
-            {
-              success: false, status: 'task.skipped', outcome: :unavailable,
-              scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest,
-              reason: reason
-            }
+            Legion::Extensions::Developer::Build::Helpers::Results.new(
+              scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest
+            ).record
           end
         end
       end

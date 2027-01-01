@@ -30,7 +30,11 @@ module Legion
               complete_candidate_effect(acknowledgement: acknowledgement) unless @prior[:state] == :completed
               result = completed(candidate: candidate, acknowledgement: acknowledgement)
               successor = commit_next(acknowledgement: acknowledgement)
-              result[:next] = successor if successor
+              if successor&.key?(:reason)
+                result[:reason] = successor[:reason]
+              elsif successor
+                result[:next] = successor
+              end
               result
             rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e
               handle_exception(e, level: :warn, operation: :developer_construction)
@@ -190,12 +194,70 @@ module Legion
                                affected_paths: candidate[:affected_paths])
             end
 
-            def commit_next(**)
+            def commit_next(acknowledgement:, **)
               stage = @assignment[:next_stage]
               slot = @assignment.dig(:outputs, :next_input)
               return if stage.nil? && slot.nil?
 
-              @owner.reject!(reason: :next_binding_unavailable)
+              next_operation = declared_next_operation(stage: stage, slot: slot)
+              return next_operation if next_operation[:reason]
+
+              projection = native_next_assignment(next_operation: next_operation)
+              return projection if projection[:reason]
+
+              commit_next_input(stage: stage, slot: slot, next_operation: next_operation, acknowledgement: acknowledgement)
+            end
+
+            def declared_next_operation(stage:, slot:, **)
+              return { reason: :invalid_manifest } unless stage.is_a?(String) && stage != @arguments[:operation_id] &&
+                                                          slot.is_a?(Hash) && slot[:role] == 'assignment'
+
+              operation = @request.fetch(:operations)[stage.to_sym]
+              return { reason: :invalid_manifest } unless operation.is_a?(Hash) && operation[:input_ref] == slot[:reference]
+
+              operation
+            end
+
+            def native_next_assignment(next_operation:, **)
+              manager = next_manager
+              return { reason: :next_binding_unavailable } unless manager
+
+              projection = manager.next_assignment(task_id: @task_context[:task_id], function_id: next_operation.dig(:destination, :function_id))
+              return { reason: projection[:reason] || :next_binding_unavailable } unless projection[:success] == true
+              return { reason: :chain_binding_mismatch } unless projection[:task_id] == @task_context[:task_id] &&
+                                                                projection.dig(:relationship, :action_id) == next_operation.dig(:destination, :function_id)
+
+              projection
+            end
+
+            def commit_next_input(stage:, slot:, next_operation:, acknowledgement:, **)
+              receipt = @prior[:receipt]
+              assignment = next_operation.except(:input_ref, :materials).merge(
+                schema: 1, project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref], request_revision: @assignment[:request_revision],
+                request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref], operation_id: stage, output_scope: @arguments[:scope_ref],
+                predecessor_effect_ref: receipt[:reference], predecessor_effect_digest: receipt[:digest],
+                candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest]
+              )
+              assignment[:construction_policy] = @request[:construction_policy] if @request[:request_kind] == 'construct'
+              bytes = Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: assignment)
+              committed = @owner.commit_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'assignment',
+                                                 bytes: bytes, expected_absence: slot[:expected_absence], task_context: @task_context)
+              return { reason: committed[:reason] || :next_input_unavailable } unless committed[:success]
+              return { reason: :digest_mismatch } unless committed[:reference] == slot[:reference] && committed[:digest] == Digest::SHA256.hexdigest(bytes)
+
+              { scope_ref: @arguments[:scope_ref], operation_id: stage, input_ref: committed[:reference], input_digest: committed[:digest] }
+            end
+
+            def next_manager(**)
+              specification = Gem.loaded_specs['lex-tasker'] || Gem::Specification.find_all_by_name('lex-tasker', '>= 0.4.19').max_by(&:version)
+              return unless specification && specification.version >= Gem::Version.new('0.4.19')
+
+              require 'legion/extensions/tasker/runners/task_manager'
+              manager = Legion::Extensions::Tasker::Runners::TaskManager
+              manager if manager.respond_to?(:next_assignment)
+            rescue LoadError => e
+              handle_exception(e, level: :warn, operation: :developer_next_assignment)
+              nil
             end
 
             def unavailable(reason:, **)
