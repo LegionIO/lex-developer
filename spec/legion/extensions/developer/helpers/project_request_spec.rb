@@ -34,6 +34,10 @@ RSpec.describe Legion::Extensions::Developer::Helpers::ProjectRequest do
     run_native_custody_scenario(description: 'reproduces both shared vectors using the loaded native Legion JSON adapter')
   end
 
+  it 'commits one declared initial assignment after immutable request custody without an effect or child' do
+    run_native_custody_scenario(description: 'commits one declared initial assignment after immutable request custody without an effect or child')
+  end
+
   it 'recovers the identical winner after losing an effect compare-and-swap' do
     run_native_custody_scenario(description: 'recovers the identical winner after losing an effect compare-and-swap')
   end

@@ -22,6 +22,7 @@ module DeveloperCustodyFixture
     'keeps pre-default loading optional and rejects changes to an active native request binding'                  => :active_binding,
     'validates declared source bytes, finite strategy and edits while retaining explicit dependency changes'      => :source_contract,
     'reproduces both shared vectors using the loaded native Legion JSON adapter'                                  => :canonical_vectors,
+    'commits one declared initial assignment after immutable request custody without an effect or child'          => :initial_assignment,
     'recovers the identical winner after losing an effect compare-and-swap'                                       => :identical_cas,
     'rejects the contradictory winner after losing an effect compare-and-swap'                                    => :contradictory_cas,
     'preserves earlier native writes when a later material conflicts without an application transaction'          => :partial_materials,
@@ -517,6 +518,36 @@ scope_ref: 'scope-1' })
     expect(save_request(value:             value.merge(permitted_edits: [{ path: 'lib/source.rb', action: 'create', expected_absence: true }]),
                         initial_materials: material)).to include(reason: :invalid_manifest)
     expect(save_request(value: value, initial_materials: material)).to include(success: true)
+  end
+
+  def initial_assignment(**)
+    source_bytes = "# frozen_string_literal: true\n\nmodule DisposableProject\nend\n"
+    source = { reference: 'source-1', role: 'source', byte_length: source_bytes.bytesize, sha256: schema.digest(bytes: source_bytes) }
+    construct = { action: 'construct', destination: { function_id: 17 }, input_ref: 'construct-input-1',
+                  effect_receipt_ref: 'effect-construct-1', materials: ['source-1'], outputs: {} }
+    value = request.merge(materials: [source], operations: { 'construct-1': construct },
+                          initial_assignment: { operation_id: 'construct-1', max_bytes: 4096 })
+    owner = Legion::Extensions::Developer::Helpers::ProjectRequest
+
+    expect(owner.declared_initial_assignment(project_ref: 'project-1', request_ref: 'request-1', request: value,
+                                             task_context: context)).to eq(success: true)
+    saved = save_request(value: value, initial_materials: [{ reference: 'source-1', role: 'source', bytes: source_bytes }])
+    expect(saved).to include(success: true)
+    committed = owner.commit_initial_assignment(project_ref: 'project-1', request_ref: 'request-1', task_context: context)
+    expect(committed).to include(success: true, scope_ref: 'scope-1', operation_id: 'construct-1', input_ref: 'construct-input-1',
+                                 action: 'construct', destination: { function_id: 17 })
+    expect(owner.commit_initial_assignment(project_ref: 'project-1', request_ref: 'request-1', task_context: context)).to eq(committed)
+    expect(owner.initial_assignment(project_ref: 'project-1', request_ref: 'request-1', task_context: context)).to eq(committed)
+    expect(owner.effect(scope_ref: 'scope-1', operation_id: 'construct-1', task_context: context)).to eq(success: true, state: :absent,
+                                                                                                         receipt: nil)
+    child = context.merge(task_id: 9, parent_id: 8, master_id: 8, function_id: 17)
+    expect(owner.resolve_assignment(scope_ref: 'scope-1', operation_id: 'construct-1', input_ref: committed[:input_ref],
+                                    input_digest: committed[:input_digest], action: 'construct', task_context: child)).to include(success: true)
+
+    missing = value.merge(project_ref: 'project-2', request_ref: 'request-2', scope_ref: 'scope-2').except(:initial_assignment)
+    expect(save_request(value: missing, initial_materials: [{ reference: 'source-1', role: 'source', bytes: source_bytes }])).to include(success: true)
+    expect(owner.commit_initial_assignment(project_ref: 'project-2', request_ref: 'request-2', task_context: context))
+      .to include(success: false, reason: :initial_assignment_unavailable)
   end
 
   def canonical_vectors(**)
