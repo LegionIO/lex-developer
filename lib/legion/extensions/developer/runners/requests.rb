@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'legion/extensions/developer/helpers/project_request'
+require 'legion/extensions/developer/helpers/destination_resolver'
 
 module Legion
   module Extensions
@@ -104,6 +105,26 @@ module Legion
           end
 
           def record(owner:, project_ref:, request_ref:, request:, initial_materials:, expected_revision:, task_context:, **)
+            resolved = resolve_request_destinations(request: request, task_context: task_context)
+            if resolved[:success]
+              record_resolved(
+                owner: owner, project_ref: project_ref, request_ref: request_ref, request: resolved[:request],
+                initial_materials: initial_materials, expected_revision: expected_revision, task_context: task_context
+              )
+            else
+              resolved
+            end
+          end
+
+          def resolve_request_destinations(request:, task_context:, **)
+            if request.is_a?(Hash) && request[:operations].is_a?(Hash)
+              Legion::Extensions::Developer::Helpers::DestinationResolver.resolve(request: request, task_context: task_context)
+            else
+              { success: true, request: request }
+            end
+          end
+
+          def record_resolved(owner:, project_ref:, request_ref:, request:, initial_materials:, expected_revision:, task_context:, **)
             prepared = owner.declared_initial_assignment(project_ref: project_ref, request_ref: request_ref, request: request,
                                                          task_context: task_context)
             if prepared[:success]

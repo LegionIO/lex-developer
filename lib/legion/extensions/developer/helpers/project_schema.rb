@@ -126,6 +126,7 @@ module Legion
               reject! unless operation.is_a?(Hash)
               identifier(value: operation[:action])
               destination(value: operation[:destination])
+              destination_resolution(value: operation[:destination_resolution]) if operation.key?(:destination_resolution)
               inputs << identifier(value: operation[:input_ref])
               receipts << identifier(value: operation[:effect_receipt_ref])
               outputs(value: operation[:outputs], max_entries: max_entries)
@@ -159,6 +160,16 @@ module Legion
 
           def destination(value:, **)
             reject! unless value.is_a?(Hash) && value.keys == [:function_id] && value[:function_id].is_a?(Integer) && value[:function_id].positive?
+          end
+
+          def destination_resolution(value:, **)
+            required = %i[function function_id namespace resolution_digest runner_class runner_id schema]
+            reject! unless value.is_a?(Hash) && value.keys.sort == required.sort && value[:schema] == 1 &&
+                           value[:runner_class].is_a?(String) && value[:function].is_a?(String) &&
+                           value[:namespace] == value[:runner_class] && value[:function_id].is_a?(Integer) && value[:function_id].positive? &&
+                           value[:runner_id].is_a?(Integer) && value[:runner_id].positive? && digest?(value: value[:resolution_digest])
+            identity = value.except(:resolution_digest)
+            reject! unless value[:resolution_digest] == digest(bytes: bytes(value: identity))
           end
 
           def outputs(value:, max_entries:, **)

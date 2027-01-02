@@ -42,11 +42,23 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
   end
 
   describe 'local owner custody' do
-    it 'defaults LOCAL custody on while leaving fleet custody disabled' do
+    it 'defaults all Developer feature gates on' do
       defaults = Legion::Extensions::Developer.default_settings
 
       expect(defaults.dig(:custody, :local_enabled)).to be(true)
-      expect(defaults.dig(:custody, :enabled)).to be(false)
+      expect(defaults.dig(:custody, :enabled)).to be(true)
+      expect(defaults.dig(:build, :enabled)).to be(true)
+      expect(defaults.dig(:build, :service_enabled)).to be(true)
+      expect(Legion::Extensions::Developer::Build.default_settings[:service_enabled]).to be(true)
+    end
+
+    it 'honors explicit false feature overrides' do
+      Legion::Settings.with_overlay(
+        extensions: { developer: { custody: { enabled: false, local_enabled: false }, build: { enabled: false, service_enabled: false } } }
+      ) do
+        expect(Legion::Extensions::Developer.data_required?).to be(false)
+        expect(Legion::Extensions::Developer.build_enabled?).to be(false)
+      end
     end
 
     it 'records, reopens, and preserves a local initial assignment across restart without an effect or fleet handoff' do

@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.16] - 2027-01-02
+
+### Changed
+- Enable Developer fleet custody, LOCAL custody, and Build service defaults while preserving every explicit false override and the existing tenant/local-owner boundary.
+
 ## [0.1.15] - 2027-01-01
 
 ### Added

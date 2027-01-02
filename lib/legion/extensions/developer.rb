@@ -34,8 +34,8 @@ module Legion
 
       def self.default_settings(**)
         {
-          custody: { enabled: false, local_enabled: true, max_material_bytes: 1_048_576, max_manifest_entries: 1024 },
-          build:   { enabled: false, service_enabled: false }
+          custody: { enabled: true, local_enabled: true, max_material_bytes: 1_048_576, max_manifest_entries: 1024 },
+          build:   { enabled: true, service_enabled: true }
         }
       end
 

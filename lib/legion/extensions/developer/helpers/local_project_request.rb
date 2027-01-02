@@ -296,7 +296,8 @@ module Legion
             assignment = Legion::Extensions::Developer::Helpers::ProjectRequest.initial_assignment_from(row: row, material: material)
             {
               material_id: material[:id], reference: material[:reference], digest: material[:digest], byte_length: material[:byte_length],
-              operation_id: assignment[:operation_id], input_ref: assignment[:input_ref], input_digest: assignment[:input_digest]
+              operation_id: assignment[:operation_id], input_ref: assignment[:input_ref], input_digest: assignment[:input_digest],
+              destination: operation[:destination], destination_resolution: operation[:destination_resolution]
             }
           end
 
