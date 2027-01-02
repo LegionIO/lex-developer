@@ -35,6 +35,11 @@ module Legion
                 snapshot(row: row)
               end
 
+              def optional_record(owner_key:, request_id:, scope_ref:, reference:, role:, **)
+                row = on.first(owner_key: owner_key, request_id: request_id, scope_ref: scope_ref, reference: reference)
+                row && row[:role] == role ? snapshot(row: row) : nil
+              end
+
               def commit(owner_key:, request:, reference:, role:, bytes:, **)
                 reject! unless bytes.is_a?(String) && request[:owner_key] == owner_key
 

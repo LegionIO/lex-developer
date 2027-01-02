@@ -56,7 +56,15 @@ RSpec.describe 'LOCAL Developer Construction and Results' do
       operations: {
         'construct-local': {
           action: 'construct', destination: { function_id: 17 }, input_ref: 'construct-input-local', effect_receipt_ref: 'construct-effect-local',
-          materials: ['source-local'], outputs: { candidate: { reference: 'candidate-local', role: 'candidate', max_bytes: 32_768, expected_absence: true } }
+          materials: ['source-local'], next_stage: 'result-local',
+          outputs: {
+            candidate:  { reference: 'candidate-local', role: 'candidate', max_bytes: 32_768, expected_absence: true },
+            next_input: { reference: 'result-input-local', role: 'assignment', max_bytes: 4096, expected_absence: true }
+          }
+        },
+        'result-local':    {
+          action: 'result', destination: { function_id: 18 }, input_ref: 'result-input-local', effect_receipt_ref: 'result-effect-local',
+          materials: ['candidate-local'], outputs: { result: { reference: 'result-local', role: 'result', max_bytes: 32_768, expected_absence: true } }
         }
       }
     }
@@ -88,47 +96,64 @@ RSpec.describe 'LOCAL Developer Construction and Results' do
     expect(candidate).to include(success: true)
     parsed = Legion::Extensions::Developer::Helpers::ProjectSchema.json_load(candidate[:material])
     expect(parsed.dig(:sources, :'lib/local_example.rb')).to eq(revised)
-    expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
-  end
-
-  it 'persists a local standalone technical result from a declared candidate without a chain' do
-    candidate = {
-      schema: 1, claim: 'project_candidate', project_ref: 'local-result-project', request_ref: 'local-result-request', request_revision: 1,
-      request_digest: 'd' * 64, scope_ref: 'local-result-scope', operation_id: 'construct-local', source_set_digest: 'e' * 64,
-      sources: { 'lib/example.rb': source }, manifest: { 'lib/example.rb': { byte_length: source.bytesize, sha256: Digest::SHA256.hexdigest(source) } },
-      diff: [], affected_paths: []
-    }
-    candidate_bytes = Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: candidate)
-    candidate_digest = Digest::SHA256.hexdigest(candidate_bytes)
-    request = {
-      schema: 1, project_ref: 'local-result-project', request_ref: 'local-result-request', request_revision: 1, scope_ref: 'local-result-scope',
-      request_kind: 'construct', construction_policy: 'artifact_only',
-      materials: [{ reference: 'candidate-seed-local', role: 'candidate', byte_length: candidate_bytes.bytesize, sha256: candidate_digest }],
-      initial_assignment: { operation_id: 'result-local', max_bytes: 4096 },
-      operations: {
-        'result-local': {
-          action: 'result', destination: { function_id: 18 }, input_ref: 'result-input-local', effect_receipt_ref: 'result-effect-local',
-          materials: ['candidate-seed-local'], candidate_ref: 'candidate-seed-local', candidate_digest: candidate_digest,
-          outputs: { result: { reference: 'result-local', role: 'result', max_bytes: 32_768, expected_absence: true } }
-        }
-      }
-    }
-    result_context = context.merge(task_id: 102, function_id: 18)
-    assignment = record_request(
-      request: request, materials: [{ reference: 'candidate-seed-local', role: 'candidate', bytes: candidate_bytes }], task_context: result_context
+    receipt = owner.admission_receipt(project_ref: request[:project_ref], request_ref: request[:request_ref], task_context: context)
+    result_input = receipt.dig(:receipt, :result_assignments, 0)
+    expect(result_input).to include(
+      scope_ref: assignment[:scope_ref], operation_id: 'result-local', input_ref: 'result-input-local', input_digest: be_a(String),
+      candidate_ref: 'candidate-local', candidate_digest: result[:candidate_digest]
     )
+    expect(result).not_to have_key(:next)
 
-    result = with_task_context(result_context) do
-      Legion::Extensions::Developer::Build::Helpers::Results.new(**assignment).record
+    result_context = context.merge(task_id: 102, function_id: 18)
+    terminal = with_task_context(result_context) do
+      Legion::Extensions::Developer::Build::Helpers::Results.new(**result_input.slice(:scope_ref, :operation_id, :input_ref, :input_digest)).record
     end
 
-    expect(result).to include(success: true, status: 'task.completed', outcome: :constructed, receipt_ref: 'result-local')
-    receipt = owner.read_material(
-      scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], reference: result[:receipt_ref],
-      digest: result[:receipt_digest], role: 'result', task_context: result_context
+    expect(terminal).to include(success: true, status: 'task.completed', outcome: :constructed, receipt_ref: 'result-local')
+    material = owner.read_material(
+      scope_ref: result_input[:scope_ref], operation_id: result_input[:operation_id], reference: terminal[:receipt_ref],
+      digest: terminal[:receipt_digest], role: 'result', task_context: result_context
     )
-    expect(receipt).to include(success: true)
-    expect(Legion::Extensions::Developer::Helpers::ProjectSchema.json_load(receipt[:material])).to include(claim: 'technical_result')
+    expect(material).to include(success: true)
+    expect(Legion::Extensions::Developer::Helpers::ProjectSchema.json_load(material[:material])).to include(claim: 'technical_result')
+    expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(2)
+  end
+
+  it 'replays a completed local construction without a duplicate candidate, effect, or result assignment' do
+    request = construct_request
+    assignment = record_request(request: request, materials: [{ reference: 'source-local', role: 'source', bytes: source }])
+    proposal = { format: 'whole_file', edits: [{ path: 'lib/local_example.rb', before: source, after: revised }] }
+
+    first = with_task_context(context) do
+      Legion::Extensions::Developer::Build::Helpers::Construction.new(**assignment, proposal: proposal).construct
+    end
+    second = with_task_context(context) do
+      Legion::Extensions::Developer::Build::Helpers::Construction.new(**assignment, proposal: proposal).construct
+    end
+    receipt = owner.admission_receipt(project_ref: request[:project_ref], request_ref: request[:request_ref], task_context: context)
+
+    expect(second).to include(success: true, candidate_ref: first[:candidate_ref], candidate_digest: first[:candidate_digest])
+    expect(receipt.dig(:receipt, :result_assignments)).to contain_exactly(include(reference: 'result-input-local'))
+    expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
+    expect(Legion::Data::Model::Local::Developer::Material.on.count).to eq(4)
+  end
+
+  it 'refuses a caller-modified local Results four-reference input without a result effect' do
+    request = construct_request
+    assignment = record_request(request: request, materials: [{ reference: 'source-local', role: 'source', bytes: source }])
+    proposal = { format: 'whole_file', edits: [{ path: 'lib/local_example.rb', before: source, after: revised }] }
+    with_task_context(context) do
+      Legion::Extensions::Developer::Build::Helpers::Construction.new(**assignment, proposal: proposal).construct
+    end
+    receipt = owner.admission_receipt(project_ref: request[:project_ref], request_ref: request[:request_ref], task_context: context)
+    input = receipt.dig(:receipt, :result_assignments, 0).slice(:scope_ref, :operation_id, :input_ref, :input_digest)
+    result_context = context.merge(task_id: 102, function_id: 18)
+
+    result = with_task_context(result_context) do
+      Legion::Extensions::Developer::Build::Helpers::Results.new(**input, input_digest: 'f' * 64).record
+    end
+
+    expect(result).to include(success: false, status: 'task.skipped', reason: :digest_mismatch)
     expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
   end
 

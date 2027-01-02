@@ -301,7 +301,7 @@ module Legion
             end
 
             def commit_next(acknowledgement:, selection:, **)
-              return if local_owner?
+              return commit_local_result_input(acknowledgement: acknowledgement, selection: selection) if local_owner?
               return selection if selection&.key?(:reason)
 
               stage = selection ? selection.dig(:selection, :next_stage) : @assignment[:next_stage]
@@ -315,6 +315,22 @@ module Legion
               return projection if projection[:reason]
 
               commit_next_input(stage: stage, slot: slot, next_operation: next_operation, acknowledgement: acknowledgement, selection: selection)
+            end
+
+            def commit_local_result_input(acknowledgement:, selection:, **)
+              return selection if selection&.key?(:reason)
+
+              stage = selection ? selection.dig(:selection, :next_stage) : @assignment[:next_stage]
+              slot = @assignment.dig(:outputs, :next_input)
+              return if stage.nil? && slot.nil?
+
+              next_operation = declared_next_operation(stage: stage, slot: slot)
+              return next_operation if next_operation[:reason]
+
+              @local_result_input = commit_next_input(
+                stage: stage, slot: slot, next_operation: next_operation, acknowledgement: acknowledgement, selection: selection
+              )
+              nil
             end
 
             def declared_next_operation(stage:, slot:, **)
