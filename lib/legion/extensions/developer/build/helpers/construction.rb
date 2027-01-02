@@ -2,6 +2,7 @@
 
 require 'digest/sha2'
 require 'legion/extensions/developer/build/helpers/assignment'
+require 'legion/extensions/developer/helpers/recorded_material'
 
 module Legion
   module Extensions
@@ -30,10 +31,11 @@ module Legion
               candidate = read_candidate(acknowledgement: acknowledgement)
               complete_candidate_effect(acknowledgement: acknowledgement) unless @prior[:state] == :completed
               selection = commit_terminal_selection(acknowledgement: acknowledgement)
+              @owner.reject!(reason: selection[:reason]) if selection&.key?(:reason)
               result = completed(candidate: candidate, acknowledgement: acknowledgement, selection: selection)
               successor = commit_next(acknowledgement: acknowledgement, selection: selection)
               if successor&.key?(:reason)
-                result[:reason] = successor[:reason]
+                result.merge!(success: false, status: 'task.skipped', outcome: :unassessed, reason: successor[:reason])
               elsif successor
                 result[:next] = successor
               end
@@ -56,12 +58,17 @@ module Legion
               @assignment = resolved.fetch(:assignment)
               @adapter = resolved.fetch(:adapter)
               @ordinary_context = resolved.fetch(:ordinary_context)
+              if @assignment.key?(:terminal_selection) && (!valid_terminal_selection?(selection: @assignment[:terminal_selection]) ||
+                                                          !valid_terminal_slot?(slot: @assignment.dig(:outputs, :terminal_selection)))
+                @owner.reject!(reason: :terminal_selection_contract_unavailable)
+              end
               @slot = @assignment.dig(:outputs, :candidate)
               @owner.reject!(reason: :candidate_contract_unavailable) unless @slot.is_a?(Hash) && @slot[:role] == 'candidate'
               @request_result = @owner.resolve_request(project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
                                                        task_context: @task_context)
               @owner.reject!(reason: @request_result[:reason]) unless @request_result[:success]
               @request = @request_result[:request]
+              validate_evaluator
               @source_manifest = @request[:source_manifest]
               @owner.reject!(reason: :source_contract_unavailable) unless @source_manifest.is_a?(Hash) && @source_manifest[:entries].is_a?(Array)
               @sources = declared_sources
@@ -73,6 +80,26 @@ module Legion
                 assignment: @adapter_assignment, sources: @sources
               )
               @owner.reject!(reason: @inspection[:reason] || :unsupported_project) unless @inspection[:success]
+            end
+
+            def validate_evaluator(**)
+              return unless @assignment[:construction_policy] == 'independently_assessed'
+
+              reference = @assignment[:evaluator_ref]
+              digest = @assignment[:evaluator_digest]
+              @owner.reject!(reason: :evaluator_unavailable) unless reference.is_a?(String) && @owner.digest?(value: digest)
+              recorded = Legion::Extensions::Developer::Helpers::RecordedMaterial.new(request: @request_result, owner: @owner, task_context: @task_context)
+              evidence = recorded.read(reference: reference, digest: digest, role: 'assessment', action: 'freeze_checks')
+              frozen = evidence[:artifact]
+              valid = frozen[:schema_version] == 2 && frozen[:status] == 'sealed' && frozen[:definition].is_a?(Hash) &&
+                      frozen[:definition][:scope_ref] == @arguments[:scope_ref]
+              @owner.reject!(reason: :evaluator_unavailable) unless valid
+              producer = @request.fetch(:operations).fetch(evidence[:operation_id].to_sym)
+              function = Legion::Data::Model::Function[producer.dig(:destination, :function_id)]
+              valid_function = function && function.name == 'freeze_checks' && function.runner &&
+                               function.runner.namespace == 'Legion::Extensions::Eval::Runners::Behavior'
+              @owner.reject!(reason: :evaluator_unavailable) unless valid_function
+              @evaluator = frozen
             end
 
             def declared_sources(**)
@@ -199,10 +226,12 @@ module Legion
             def evidence(acknowledgement:, **)
               request = {
                 project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref], request_revision: @assignment[:request_revision],
-                request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref]
+                request_digest: @assignment[:request_digest]
               }
               effect = { kind: 'material', identity: acknowledgement&.dig(:reference), task_id: @task_context[:task_id] }
-              unless local_owner?
+              if local_owner?
+                request[:scope_ref] = @arguments[:scope_ref]
+              else
                 request[:tenant_id] = @task_context[:tenant_id]
                 effect[:root_task_id] = @task_context[:master_id] || @task_context[:task_id]
               end

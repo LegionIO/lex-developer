@@ -132,7 +132,9 @@ module DeveloperDataLifecycleFixture
     check(value:   Legion::Extensions::Developer.settings[:custody][:enabled] == true && Legion::Extensions::Developer.data_required?,
           message: 'native owner startup did not retain default custody')
     catalog = Legion::Data::Model::Extension[namespace: 'Legion::Extensions::Developer']
-    check(value: catalog && catalog[:schema_version] == 1, message: 'native catalog migration identity missing')
+    check(value: catalog && catalog[:schema_version] == 2, message: 'native catalog migration identity missing')
+    check(value:   Legion::Extensions::Developer::Data::Model::DeveloperRequest.columns.include?(:original_recording_context),
+          message: 'additive source provenance column missing')
     check(value: Legion::Extensions::Developer::Data::Model::DeveloperRequest.available?, message: 'native owner bound another store')
     before_missing_read = record_counts
     Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1',

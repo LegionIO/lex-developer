@@ -123,7 +123,7 @@ module Legion
                   args: { project_ref: project_ref, request_ref: request_ref }
                 )
               end
-              { success: true, association: association }
+              { success: true, invocation_ref: row[:id], invocation_digest: row[:request_digest], association: association }
             end
           end
 
@@ -254,7 +254,8 @@ module Legion
               material = Legion::Data::Model::Local::Developer::Material.read_record(
                 owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], reference: reference, digest: digest, role: role
               )
-              { success: true, material: material[:material], reference: material[:reference], digest: material[:digest], byte_length: material[:byte_length] }
+              { success: true, material: material[:material], reference: material[:reference], digest: material[:digest],
+byte_length: material[:byte_length] }.merge(initial_material_source(row: row, reference: reference, role: role))
             end
           end
 
@@ -595,12 +596,15 @@ module Legion
                    when 'verify' then %i[verification_ref verification_digest]
                    when 'measure' then %i[measurement_ref measurement_digest]
                    when 'grade' then %i[assessment_ref assessment_digest]
+                   when 'observe' then %i[observation_ref observation_digest]
                    else reject!(reason: :invalid_manifest)
                    end
             reject!(reason: :effect_conflict) unless observed.is_a?(Hash)
             material = observed.slice(:reference, :digest)
             valid = material.keys.sort == %i[digest reference] && material[:reference].is_a?(String) && digest?(value: material[:digest])
             reject!(reason: :effect_conflict) unless valid
+
+            return { observation_refs: [{ reference: material[:reference], digest: material[:digest] }] } if operation[:action] == 'observe'
 
             material.transform_keys do |key|
               key == :reference ? keys.first : keys.last

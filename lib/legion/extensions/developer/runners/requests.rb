@@ -137,7 +137,11 @@ module Legion
             result[:admission_mode] = admission_mode if admission_mode
             result[:admission_reason] = admission_reason.to_s if admission_reason
             next_input = native_next(assignment: assignment, task_context: task_context) if !local || local_bound_operation?(task_context: task_context)
-            next_input ? result.merge(next: next_input) : result
+            if task_context[:entry_binding].is_a?(Hash) && !next_input
+              result.merge(success: false, status: 'task.skipped', outcome: :unavailable, reason: :next_binding_unavailable)
+            else
+              next_input ? result.merge(next: next_input) : result
+            end
           end
 
           def local_bound_operation?(task_context:, **)

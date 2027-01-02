@@ -35,7 +35,9 @@ module Legion
 
                 previous = rows.order(Sequel.desc(:revision)).first
                 reject!(reason: :request_conflict) unless previous&.[](:revision) == expected_revision && revision == (expected_revision || 0) + 1
-                id = on.insert(owner_key: owner_key, project_ref: project_ref, request_ref: request_ref, revision: revision,
+                provenance = original_recording_context(request: request)
+                id = on.insert(owner_key: owner_key, original_recording_context: provenance && Sequel.blob(provenance),
+                               project_ref: project_ref, request_ref: request_ref, revision: revision,
                                scope_ref: request.fetch(:scope_ref), previous_revision: expected_revision, request_bytes: Sequel.blob(encoded),
                                request_digest: digest(bytes: encoded), created_at: Time.now.utc)
                 snapshot(row: on.first(id: id))
@@ -122,7 +124,8 @@ module Legion
 
               def snapshot(row:, **)
                 { id: row[:id], owner_key: row[:owner_key], project_ref: row[:project_ref], request_ref: row[:request_ref], revision: row[:revision],
-                  scope_ref: row[:scope_ref], request_digest: row[:request_digest], request: request(row: row) }
+                  scope_ref: row[:scope_ref], request_digest: row[:request_digest], request: request(row: row),
+                  original_recording_context: row[:original_recording_context] }
               end
             end
           end

@@ -510,3 +510,19 @@ Missing terminal evidence stays pending; conflicting evidence returns unavailabl
 Construction uses public `Legion::LLM.chat` with native model selection and eligible
 tool discovery. Requests and Construction declare their complete continuation results
 for native Host persistence before Tasker checks installed relationships.
+
+Original imported material descriptors may declare
+`source: { native_task_ref:, function_id:, scope_ref:, source_operation:, input_ref:, input_digest: }`.
+The first Request insertion captures its actual native recording task/function and exact
+material commitments in nullable `original_recording_context` metadata. Reads project
+those source fields only when they match that server-recorded context and the original
+input declaration. The catalog label stays separate from native operation identity.
+Historical rows have no backfill and cannot gain verified provenance from a descriptor
+alone. The additive fleet and LOCAL Request migrations preserve existing bytes and rows.
+Storage records provenance; it does not award an independent assessment.
+
+Results can also record an actual Validator `project_measurement` without a construction
+candidate. It retains the original measurement and verification commitments, recording
+an observed, failed or unassessed technical outcome. Factory-selected Results additionally
+verify the original Factory producer effect and exact receipt role. Missing selectors,
+changed selectors and required-next failures hold without a successful routing result.

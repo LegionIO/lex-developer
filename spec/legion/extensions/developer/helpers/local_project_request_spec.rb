@@ -94,6 +94,41 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(0)
     end
 
+    it 'attributes original imported material only to its real recording task and preserves historical unknowns' do
+      native = context.merge(function_id: 1)
+      predicted = '{"value":2}'
+      source = { native_task_ref: native[:task_id], function_id: native[:function_id], scope_ref: request[:scope_ref],
+                 source_operation: 'example.predict', input_ref: 'source-local', input_digest: request[:materials].first[:sha256] }
+      declaration = { reference: 'prediction-local', role: 'prediction', byte_length: predicted.bytesize,
+                      sha256: Digest::SHA256.hexdigest(predicted), source: source }
+      value = request.merge(materials: request[:materials] + [declaration], operations: {
+                              'local-root': request[:operations].fetch(:'local-root').merge(materials: %w[source-local prediction-local])
+                            })
+      materials = initial_materials + [{ reference: 'prediction-local', role: 'prediction', bytes: predicted }]
+      read = { scope_ref: request[:scope_ref], operation_id: 'local-root', reference: 'prediction-local',
+               digest: declaration[:sha256], role: 'prediction', task_context: native.merge(task_id: 42) }
+      invalid = with_task_context(native.merge(task_id: 99)) do
+        owner.record_request(project_ref: value[:project_ref], request_ref: value[:request_ref], revision: 1,
+                             request: value, expected_revision: nil, initial_materials: materials, task_context: native.merge(task_id: 99))
+      end
+      expect(invalid).to include(success: false, reason: :source_provenance_conflict)
+      recorded = with_task_context(native) do
+        owner.record_request(project_ref: value[:project_ref], request_ref: value[:request_ref], revision: 1,
+                             request: value, expected_revision: nil, initial_materials: materials, task_context: native)
+      end
+      expect(recorded).to include(success: true)
+      expect(owner.read_material(**read)).to include(success: true, material: predicted, **source)
+      replayed = with_task_context(native.merge(task_id: 42)) do
+        owner.record_request(project_ref: value[:project_ref], request_ref: value[:request_ref], revision: 1,
+                             request: value, expected_revision: nil, initial_materials: materials, task_context: native.merge(task_id: 42))
+      end
+      expect(replayed).to eq(recorded)
+      allow(Legion::Data::Model::Local::Developer::Request).to receive(:resolve_record).and_wrap_original do |original, **arguments|
+        original.call(**arguments).merge(original_recording_context: nil)
+      end
+      expect(owner.read_material(**read)).to include(success: false, reason: :source_provenance_unavailable)
+    end
+
     it 'projects a content-free owner-scoped initial assignment and declared material receipt' do
       owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
                            expected_revision: nil, initial_materials: initial_materials, task_context: context)

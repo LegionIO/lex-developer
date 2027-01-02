@@ -45,6 +45,10 @@ module Legion
                          },
                          outputs: {
                            success: { type: :boolean }, status: { type: :string }, outcome: { type: :string },
+                           scope_ref: { type: :string }, operation_id: { type: :string }, input_ref: { type: :string }, input_digest: { type: :string },
+                           construction_policy: { type: :string, nullable: true }, execution: { type: :hash, nullable: true },
+                           terminal_selection: { type: :string, nullable: true }, terminal_selection_ref: { type: :string, nullable: true },
+                           terminal_selection_digest: { type: :string, nullable: true },
                            observation_ref: { type: :string, nullable: true }, observation_digest: { type: :string, nullable: true },
                            effect: { type: :hash, nullable: true }, next: { type: :hash, nullable: true }, reason: { type: :string, nullable: true }
                          },

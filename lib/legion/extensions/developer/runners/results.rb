@@ -23,7 +23,10 @@ module Legion
                          success: { type: :boolean }, status: { type: :string }, outcome: { type: :string },
                          scope_ref: { type: :string }, operation_id: { type: :string }, input_ref: { type: :string },
                          input_digest: { type: :string }, receipt_ref: { type: :string, nullable: true },
-                         receipt_digest: { type: :string, nullable: true }, project_report_ref: { type: :string, nullable: true },
+                         receipt_digest: { type: :string, nullable: true }, effect: { type: :hash, nullable: true },
+                         measurement_ref: { type: :string, nullable: true }, measurement_digest: { type: :string, nullable: true },
+                         implementation_ref: { type: :string, nullable: true }, source_set_digest: { type: :string, nullable: true },
+                         project_report_ref: { type: :string, nullable: true },
                          project_report_digest: { type: :string, nullable: true }, coverage: { type: :hash, nullable: true },
                          reason: { type: :string, nullable: true }
                        },

@@ -189,6 +189,51 @@ module Legion
             value
           end
 
+          def original_recording_context(request:, **)
+            context = Legion::Context.current_task_context || {}
+            task_id, function_id = context.values_at(:task_id, :function_id)
+            native = [task_id, function_id].all? { |value| value.is_a?(Integer) && value.positive? }
+            declarations = request.fetch(:materials, [])
+            claimed = declarations.any? { |material| material.key?(:source) }
+            reject!(reason: :source_provenance_unavailable) if claimed && !native
+            return unless native
+
+            declarations.each { |material| validate_material_source(request: request, material: material, context: context) if material.key?(:source) }
+            bytes(value: {
+                    schema: 1, native_task_ref: task_id, function_id: function_id, request_digest: digest(bytes: bytes(value: request)),
+              materials: declarations.map { |item| item.slice(:reference, :role, :byte_length, :sha256) }
+                  })
+          end
+
+          def validate_material_source(request:, material:, context:, **)
+            source = material[:source]
+            keys = %i[function_id input_digest input_ref native_task_ref scope_ref source_operation]
+            valid = source.is_a?(Hash) && source.keys.sort == keys &&
+                    source[:native_task_ref] == context[:task_id] && source[:function_id] == context[:function_id] &&
+                    source[:scope_ref] == request[:scope_ref] && digest?(value: source[:input_digest])
+            reject!(reason: :source_provenance_conflict) unless valid
+            identifier(value: source[:source_operation])
+            input = request.fetch(:materials).find { |item| item[:reference] == source[:input_ref] }
+            reject!(reason: :source_provenance_conflict) unless input && input[:sha256] == source[:input_digest]
+            source
+          end
+
+          def initial_material_source(row:, reference:, role:, **)
+            declaration = row[:request].fetch(:materials, []).find { |item| item[:reference] == reference && item[:role] == role }
+            return {} unless declaration&.key?(:source)
+
+            encoded = row[:original_recording_context]
+            reject!(reason: :source_provenance_unavailable) unless encoded.is_a?(String)
+            context = json_load(encoded.to_s)
+            valid = context.is_a?(Hash) && context[:schema] == 1 && context[:request_digest] == row[:request_digest] &&
+                    context[:materials].is_a?(Array) && context[:materials].include?(declaration.slice(:reference, :role, :byte_length, :sha256)) &&
+                    [context[:native_task_ref], context[:function_id]].all? { |value| value.is_a?(Integer) && value.positive? }
+            reject!(reason: :source_provenance_conflict) unless valid
+            source = validate_material_source(request: row[:request], material: declaration,
+                                              context: { task_id: context[:native_task_ref], function_id: context[:function_id] })
+            source.merge(source: source)
+          end
+
           def manifest(value:, max_entries:, **)
             schema(value: value)
             reject! unless value[:revision].is_a?(Integer) && value[:revision].positive?

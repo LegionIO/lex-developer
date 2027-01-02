@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'legion/extensions/developer/build/helpers/assignment'
+require 'legion/extensions/developer/helpers/successor_input'
 
 module Legion
   module Extensions
@@ -19,7 +20,7 @@ module Legion
           def record(**)
             return unavailable(reason: :workflow_unavailable) unless Legion::Extensions::Developer.build_enabled?
 
-            @task_context = Thread.current[:legion_context] || {}
+            @task_context = Legion::Context.current_task_context || {}
             @owner = Legion::Extensions::Developer::Build::Helpers::Assignment.custody_owner(task_context: @task_context)
             resolve_operation
             @prior = @owner.effect(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], task_context: @task_context)
@@ -27,9 +28,10 @@ module Legion
             replay = @prior[:state] == :completed
             acknowledgement = @prior[:state] == :absent ? publish_report : recover_acknowledgement
             validate_acknowledgement(acknowledgement: acknowledgement)
+            restore_verification(acknowledgement: acknowledgement)
             submit_effect(acknowledgement: acknowledgement) unless replay
             complete_effect(acknowledgement: acknowledgement) unless replay
-            successor = commit_successor unless replay
+            successor = commit_successor
             completed(acknowledgement: acknowledgement, successor: successor)
           rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e
             handle_exception(e, level: :warn, operation: :developer_verification)
@@ -106,26 +108,55 @@ module Legion
             @prior = changed
           end
 
-          def commit_successor(**)
-            return unless @verification
-
-            committed = @owner.commit_verification_successor(
-              scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], input_ref: @arguments[:input_ref],
-              input_digest: @arguments[:input_digest],
-              verification: { ref: @verification[:reference], digest: @verification[:digest], expected: @verification[:verification_expected] },
-              task_context: @task_context
+          def restore_verification(acknowledgement:, **)
+            material = @owner.read_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id],
+                                            reference: acknowledgement[:reference], digest: acknowledgement[:digest],
+                                            role: 'project_verification', task_context: @task_context)
+            @owner.reject!(reason: material[:reason]) unless material[:success]
+            encoded = material[:material]
+            @owner.reject!(reason: :digest_mismatch) unless encoded.is_a?(String) && encoded.bytesize == acknowledgement[:byte_length] &&
+                                                            Digest::SHA256.hexdigest(encoded) == acknowledgement[:digest]
+            report = Legion::Extensions::Developer::Helpers::ProjectSchema.json_load(encoded)
+            @owner.reject!(reason: :invalid_verification_report) unless report.is_a?(Hash) && report[:executions].is_a?(Array)
+            declaration = @assignment[:verification_expected]
+            expected = declaration.slice(*Legion::Extensions::Developer::Helpers::VerificationHandoff::EXPECTED_FIELDS).merge(
+              execution_refs: report[:executions].map { |execution| execution[:start_id] }, report_digest: report[:report_digest]
             )
-            @owner.reject!(reason: committed[:reason]) unless committed[:success]
-            committed
+            accepted = Legion::Extensions::Developer::Helpers::VerificationHandoff.producer_result(
+              result:      { report: report, report_bytes: encoded, report_digest: report[:report_digest], verification_expected: expected },
+              declaration: declaration
+            )
+            @owner.reject!(reason: accepted[:reason]) unless accepted[:success]
+            @verification = acknowledgement.slice(:reference, :digest).merge(verification_expected: accepted[:verification_expected])
+            @report_digest = accepted[:report_digest]
+          end
+
+          def commit_successor(**)
+            return unless @assignment[:next_stage] || @assignment.dig(:outputs, :next_input)
+
+            original = @owner.resolve_request(project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref], task_context: @task_context)
+            @owner.reject!(reason: original[:reason]) unless original[:success]
+            prepared = Legion::Extensions::Developer::Helpers::VerificationHandoff.successor_assignment(
+              request: original[:request], request_digest: original[:request_digest], verification_operation_id: @arguments[:operation_id],
+              verification: { ref: @verification[:reference], digest: @verification[:digest], expected: @verification[:verification_expected] },
+              predecessor: { ref: @prior[:receipt][:reference], digest: @prior[:receipt][:digest] }
+            )
+            @owner.reject!(reason: prepared[:reason]) unless prepared[:success]
+            Legion::Extensions::Developer::Helpers::SuccessorInput.new(
+              owner: @owner, assignment: @assignment, arguments: @arguments, task_context: @task_context, effect: @prior[:receipt],
+              additions: prepared[:assignment].slice(:verification_ref, :verification_digest, :verification_expected)
+            ).commit
           end
 
           def evidence(acknowledgement:, **)
             request = {
               project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref], request_revision: @assignment[:request_revision],
-              request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref]
+              request_digest: @assignment[:request_digest]
             }
             effect = { kind: 'material', identity: acknowledgement&.dig(:reference), task_id: @task_context[:task_id] }
-            unless local_owner?
+            if local_owner?
+              request[:scope_ref] = @arguments[:scope_ref]
+            else
               request[:tenant_id] = @task_context[:tenant_id]
               effect[:root_task_id] = @task_context[:master_id] || @task_context[:task_id]
             end
@@ -141,7 +172,7 @@ module Legion
                                       verification_ref: acknowledgement[:reference], verification_digest: acknowledgement[:digest],
                                       effect: @prior[:receipt])
             result[:report_digest] = @report_digest if @report_digest
-            result[:next] = successor if successor && !local_owner?
+            result[:next] = successor[:next] if successor && successor[:next]
             result
           end
 

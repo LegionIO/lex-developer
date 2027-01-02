@@ -16,7 +16,8 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Observation do
     }
   end
   let(:observation) { { status: 'completed', execution: { started: true }, output: { value: 2 } } }
-  let(:observation_bytes) { Legion::JSON.dump(observation) }
+  let(:observed) { { success: true, status: 'observed', observation: observation, execution: observation[:execution] } }
+  let(:observation_bytes) { Legion::JSON.dump(observed) }
   let(:acknowledgement) do
     { success: true, reference: 'observation-1', digest: Digest::SHA256.hexdigest(observation_bytes), byte_length: observation_bytes.bytesize }
   end
@@ -49,12 +50,16 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Observation do
     end
     public_call = instance_double(Legion::Extensions::Exec::Helpers::PublicCall)
     allow(Legion::Extensions::Exec::Helpers::PublicCall).to receive(:new).and_return(public_call)
-    allow(public_call).to receive(:call_manifest).and_return(success: true, observation: observation)
+    allow(public_call).to receive(:call_manifest).and_return(observed)
   end
 
   it 'persists an observation only after the public Exec call reports success' do
     result = described_class.new(**arguments).observe
 
+    expect(owner).to have_received(:commit_material).with(hash_including(bytes: observation_bytes))
+    expect(Legion::Extensions::Exec::Helpers::PublicCall.new).to have_received(:call_manifest).with(
+      hash_including(manifest: hash_including(entries: [hash_excluding(:material_ref)]))
+    )
     expect(result).to include(success: true, status: 'task.completed', outcome: :observed,
                               observation_ref: 'observation-1', observation_digest: acknowledgement[:digest], effect: receipt)
   end
@@ -65,7 +70,7 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Observation do
     it 'uses the existing pinned Python Exec helper instead of the Ruby helper' do
       python_call = instance_double(Legion::Extensions::Exec::Helpers::PublicPythonCall)
       allow(Legion::Extensions::Exec::Helpers::PublicPythonCall).to receive(:new).and_return(python_call)
-      allow(python_call).to receive(:call_manifest).and_return(success: true, observation: observation)
+      allow(python_call).to receive(:call_manifest).and_return(observed)
 
       result = described_class.new(**arguments).observe
 

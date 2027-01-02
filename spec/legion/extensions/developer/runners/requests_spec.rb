@@ -50,6 +50,15 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
       expect(outputs.values_at(*result.keys)).to all(include(persist: true))
     end
 
+    it 'refuses a bound root with no proven next assignment while retaining original request identity' do
+      result = described_class.admitted_result(admitted: admitted, assignment: assignment,
+                                               task_context: context.merge(entry_binding: { chain_id: 5 }), local: false)
+
+      expect(result).to include(success: false, status: 'task.skipped', reason: :next_binding_unavailable,
+                                project_ref: admitted[:project_ref], request_digest: admitted[:request_digest])
+      expect(result).not_to have_key(:next)
+    end
+
     it 'records declared custody and reports standalone admission without an effect or child' do
       expect(owner).to receive(:declared_initial_assignment).with(project_ref: 'project-1', request_ref: 'request-1', request: request,
                                                                   task_context: context).and_return(success: true)

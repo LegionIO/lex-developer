@@ -3,9 +3,12 @@
 ## [0.1.18] - 2027-01-02
 
 ### Added
+- Preserve actual original recording-task provenance for declared initial materials through nullable additive Request metadata; historical unknown sources remain unverified.
 - Expose immutable terminal result and optional independent assessment evidence through the read-only RequestStatus helper used by Requests.status, refusing mismatched effect, assignment, or material lineage.
 
 ### Fixed
+- Preserve genuine measured Results outcomes and original Factory producer effects without requiring or inventing a construction candidate.
+- Commit replay-stable Observation and Verification successor inputs only through declared custody and native Tasker proof, preserving actual policy and evaluator commitments.
 - Validate genuine measured and assessed LOCAL successor material references against their completed producer effect.
 - Refuse unsupported Python suite requests and recheck declared package entry/layout after static edits.
 - Preserve the complete Construction continuation result and use public native chat authoring with automatic eligible tools.

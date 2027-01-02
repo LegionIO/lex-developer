@@ -96,6 +96,11 @@ RSpec.describe Legion::Extensions::Developer::Runners::Results do
       end
 
       before do
+        allow(owner).to receive(:resolve_request).and_return(success: true, request: {})
+        recorded = instance_double(Legion::Extensions::Developer::Helpers::RecordedMaterial)
+        allow(Legion::Extensions::Developer::Helpers::RecordedMaterial).to receive(:new).and_return(recorded)
+        allow(recorded).to receive(:read).with(reference: 'factory-receipt-1', digest: factory_digest,
+                                               role: 'factory_receipt', action: 'factory_receipt').and_return(artifact: factory_receipt)
         allow(owner).to receive(:read_material) do |reference:, **|
           case reference
           when 'candidate-1' then { success: true, material: candidate_bytes }

@@ -3,6 +3,7 @@
 require 'digest/sha2'
 require 'legion/extensions/exec/helpers/public_call'
 require 'legion/extensions/exec/helpers/public_python_call'
+require 'legion/extensions/developer/helpers/successor_input'
 
 module Legion
   module Extensions
@@ -19,8 +20,8 @@ module Legion
             def observe(**)
               return unavailable(reason: :workflow_unavailable) unless Legion::Extensions::Developer::Build.enabled?
 
-              @task_context = Thread.current[:legion_context] || {}
-              @owner = Legion::Extensions::Developer::Helpers::ProjectRequest
+              @task_context = Legion::Context.current_task_context || {}
+              @owner = Legion::Extensions::Developer::Build::Helpers::Assignment.custody_owner(task_context: @task_context)
               resolve_operation
               @prior = @owner.effect(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], task_context: @task_context)
               @owner.reject!(reason: @prior[:reason]) unless @prior[:success]
@@ -29,7 +30,13 @@ module Legion
               submit_observation_effect(acknowledgement: acknowledgement) unless @prior[:state] == :completed
               observation = read_observation(acknowledgement: acknowledgement)
               complete_observation_effect(acknowledgement: acknowledgement) unless @prior[:state] == :completed
-              completed(observation: observation, acknowledgement: acknowledgement)
+              result = completed(observation: observation, acknowledgement: acknowledgement)
+              observations = Array(@assignment[:observation_refs]) + [{ reference: acknowledgement[:reference], digest: acknowledgement[:digest] }]
+              successor = Legion::Extensions::Developer::Helpers::SuccessorInput.new(
+                owner: @owner, assignment: @assignment, arguments: @arguments, task_context: @task_context, effect: @prior[:receipt],
+                additions: { observation_refs: observations }
+              ).commit
+              successor[:next] ? result.merge(next: successor[:next]) : result
             rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e
               handle_exception(e, level: :warn, operation: :developer_observation)
               unavailable(reason: e.reason)
@@ -62,7 +69,7 @@ module Legion
                 @owner.reject!(reason: material[:reason]) unless material[:success]
                 @owner.reject!(reason: :digest_mismatch) unless material[:material].bytesize == entry[:byte_length] &&
                                                                 Digest::SHA256.hexdigest(material[:material]) == entry[:sha256]
-                entry.merge(bytes: material[:material])
+                entry.slice(:path, :role, :mode, :byte_length, :sha256).merge(bytes: material[:material])
               end
               manifest.merge(entries: entries)
             end
@@ -89,7 +96,7 @@ module Legion
                 manifest: @manifest, runtime: @runtime, public_input: @public_input[:bytes], input_digest: @public_input[:digest]
               )
               @owner.reject!(reason: observed[:reason] || :observation_unavailable) unless observed[:success]
-              @observation_bytes = json_dump(observed.fetch(:observation))
+              @observation_bytes = json_dump(observed)
               @owner.commit_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'observation',
                                      bytes: @observation_bytes, expected_absence: @slot[:expected_absence], task_context: @task_context)
             end
@@ -142,15 +149,17 @@ module Legion
             end
 
             def evidence(acknowledgement:, **)
-              {
-                schema: 1, action: @assignment[:action], destination: @assignment[:destination],
-                request: { tenant_id: @task_context[:tenant_id], project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
-                           request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest] },
-                input: { reference: @arguments[:input_ref], digest: @arguments[:input_digest] },
-                effect: { kind: 'process', identity: acknowledgement&.dig(:reference), task_id: @task_context[:task_id],
-                          root_task_id: @task_context[:master_id] || @task_context[:task_id] },
-                observed_result: acknowledgement ? acknowledgement.slice(:success, :reference, :digest, :byte_length) : {}
-              }
+              request = @assignment.slice(:project_ref, :request_ref, :request_revision, :request_digest)
+              effect = { kind: 'process', identity: acknowledgement&.dig(:reference), task_id: @task_context[:task_id] }
+              if @owner.equal?(Legion::Extensions::Developer::Helpers::LocalProjectRequest)
+                request[:scope_ref] = @arguments[:scope_ref]
+              else
+                request[:tenant_id] = @task_context[:tenant_id]
+                effect[:root_task_id] = @task_context[:master_id] || @task_context[:task_id]
+              end
+              { schema: 1, action: @assignment[:action], destination: @assignment[:destination], request: request,
+                input: { reference: @arguments[:input_ref], digest: @arguments[:input_digest] }, effect: effect,
+                observed_result: acknowledgement ? acknowledgement.slice(:success, :reference, :digest, :byte_length) : {} }
             end
 
             def read_observation(acknowledgement:, **)
@@ -169,6 +178,7 @@ module Legion
               @arguments.merge(success: true, status: 'task.completed', outcome: :observed,
                                observation_ref: acknowledgement[:reference], observation_digest: acknowledgement[:digest], effect: @prior[:receipt],
                                execution: observation[:execution])
+                        .merge(@assignment.slice(*Legion::Extensions::Developer::Helpers::SuccessorInput::COMMITMENTS).compact)
             end
 
             def unavailable(reason:, **)

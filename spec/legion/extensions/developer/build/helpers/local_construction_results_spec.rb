@@ -213,6 +213,28 @@ RSpec.describe 'LOCAL Developer Construction and Results' do
     expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
   end
 
+  it 'keeps a real completed candidate but refuses a bound continuation when native proof is unavailable' do
+    request = factory_bound_request
+    saved = owner.record_request(project_ref: request[:project_ref], request_ref: request[:request_ref], revision: 1,
+                                 request: request, expected_revision: nil, initial_materials: [{ reference: 'source-local', role: 'source', bytes: source }],
+                                 task_context: context)
+    task_context = bound_context(request_digest: saved[:request_digest])
+    assignment = owner.commit_initial_assignment(project_ref: request[:project_ref], request_ref: request[:request_ref], task_context: task_context)
+    construction = Legion::Extensions::Developer::Build::Helpers::Construction.new(
+      **assignment, proposal: { format: 'whole_file', edits: [{ path: 'lib/local_example.rb', before: source, after: revised }] }
+    )
+    manager = double('native continuation proof')
+    allow(construction).to receive(:next_manager).and_return(manager)
+    allow(manager).to receive(:next_assignment).and_return(success: false, reason: :graph_revision_changed)
+
+    result = with_task_context(task_context) { construction.construct }
+
+    expect(result).to include(success: false, status: 'task.skipped', candidate_ref: 'candidate-local', reason: :graph_revision_changed)
+    expect(result).not_to have_key(:next)
+    expect(owner.effect(scope_ref: request[:scope_ref], operation_id: 'construct-local', task_context: task_context)).to include(state: :completed)
+    expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
+  end
+
   it 'refuses a caller-modified local Results four-reference input without a result effect' do
     request = construct_request
     assignment = record_request(request: request, materials: [{ reference: 'source-local', role: 'source', bytes: source }])

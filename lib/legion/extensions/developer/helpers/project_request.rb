@@ -95,7 +95,7 @@ module Legion
                   args: { project_ref: project_ref, request_ref: request_ref }
                 )
               end
-              { success: true, association: association }
+              { success: true, invocation_ref: row[:id], invocation_digest: row[:request_digest], association: association }
             end
           end
 
@@ -225,11 +225,12 @@ module Legion
                                               reference: reference, role: role, task_context: task_context)
               end
               material = material_record(row: row, reference: reference, digest: digest, role: role, task_context: task_context)
-              return { success: true, material: material[:material], reference: reference, digest: digest } unless digest.nil?
+              source = initial_material_source(row: row, reference: reference, role: role)
+              return { success: true, material: material[:material], reference: reference, digest: digest }.merge(source) unless digest.nil?
 
               reject!(reason: :invalid_manifest) unless material[:byte_length] <= slot[:max_bytes]
               { success: true, material: material[:material], reference: material[:reference], digest: material[:digest],
-                byte_length: material[:byte_length] }
+                byte_length: material[:byte_length] }.merge(source)
             end
           end
 
