@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'legion/extensions/developer/helpers/project_schema'
+require 'legion/extensions/developer/helpers/verification_handoff'
 
 module Legion
   module Extensions
@@ -25,6 +26,7 @@ module Legion
               reject! unless (declarations + initial_materials).all?(Hash)
               reject! if declarations.map { |item| item[:reference] }.uniq.size != declarations.size
               materials = validated_initial_materials(declarations: declarations, materials: initial_materials)
+              Legion::Extensions::Developer::Helpers::VerificationHandoff.validate_request(request: request, materials: materials)
               row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.record(
                 project_ref: project_ref, request_ref: request_ref, revision: revision, request: request,
                 expected_revision: expected_revision, task_context: task_context
@@ -187,6 +189,56 @@ module Legion
                 task_context: task_context
               )
               { success: true, reference: material[:reference], digest: material[:digest], byte_length: material[:byte_length] }
+            end
+          end
+
+          def commit_verification_report(scope_ref:, operation_id:, input_ref:, input_digest:, producer_result:, task_context:, **)
+            custody(task_context: task_context) do
+              operation_record(scope_ref: scope_ref, operation_id: operation_id, task_context: task_context)
+              assignment = resolve_assignment(
+                scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest,
+                action: 'verify', task_context: task_context
+              )
+              reject!(reason: assignment[:reason]) unless assignment[:success]
+              accepted = Legion::Extensions::Developer::Helpers::VerificationHandoff.producer_result(
+                result: producer_result, declaration: assignment[:assignment][:verification_expected]
+              )
+              reject!(reason: accepted[:reason]) unless accepted[:success]
+              committed = commit_material(
+                scope_ref: scope_ref, operation_id: operation_id, role: 'project_verification', bytes: accepted[:report_bytes],
+                expected_absence: true, task_context: task_context
+              )
+              reject!(reason: committed[:reason]) unless committed[:success]
+
+              committed.merge(report_digest: accepted[:report_digest], verification_expected: accepted[:verification_expected])
+            end
+          end
+
+          def commit_verification_successor(scope_ref:, operation_id:, input_ref:, input_digest:, verification:, task_context:, **)
+            custody(task_context: task_context) do
+              row, = operation_record(scope_ref: scope_ref, operation_id: operation_id, task_context: task_context)
+              assignment = resolve_assignment(
+                scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest,
+                action: 'verify', task_context: task_context
+              )
+              reject!(reason: assignment[:reason]) unless assignment[:success]
+              prior = effect(scope_ref: scope_ref, operation_id: operation_id, task_context: task_context)
+              reject!(reason: prior[:reason]) unless prior[:success]
+              reject!(reason: :effect_state_unavailable) unless prior[:state] == :completed && prior[:receipt]
+              prepared = Legion::Extensions::Developer::Helpers::VerificationHandoff.successor_assignment(
+                request: row[:request], request_digest: row[:request_digest], verification_operation_id: operation_id,
+                verification: verification.slice(:ref, :digest, :expected),
+                predecessor: { ref: prior[:receipt][:reference], digest: prior[:receipt][:digest] }
+              )
+              reject!(reason: prepared[:reason]) unless prepared[:success]
+              committed = commit_material(
+                scope_ref: scope_ref, operation_id: operation_id, role: 'assignment', bytes: prepared[:bytes],
+                expected_absence: true, task_context: task_context
+              )
+              reject!(reason: committed[:reason]) unless committed[:success]
+
+              committed.slice(:reference, :digest).merge(scope_ref: scope_ref, operation_id: assignment[:assignment][:next_stage],
+                                                         input_ref: committed[:reference], input_digest: committed[:digest])
             end
           end
 

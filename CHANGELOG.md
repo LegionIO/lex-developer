@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.17] - 2027-01-02
+
+### Added
+- Validate declared immutable `verification_expected` and `check_contract` inputs for the normal Exec `ProjectReport.verify` producer without invoking Exec or Validator directly.
+- Provide a content-free LOCAL projection for an actually committed `project_verification` material and a canonical successor-assignment schema for Validator measurement.
+
 ## [0.1.16] - 2027-01-02
 
 ### Changed

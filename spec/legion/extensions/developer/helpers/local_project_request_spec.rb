@@ -124,6 +124,135 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       expect(Legion::JSON.dump(receipt[:receipt])).not_to include(need)
     end
 
+    it 'projects an actual owner-scoped verification material without report bytes' do
+      check_contract = Legion::JSON.dump(
+        {
+          schema_version: 1, checks: %w[rspec rubocop], rspec_example_ids: ['./spec/local_spec.rb[1:1]'],
+          rubocop_paths: %w[Gemfile lib/local_probe.rb]
+        }
+      )
+      check_digest = Digest::SHA256.hexdigest(check_contract)
+      expected = {
+        schema: 1, claim: 'project_verification_expected',
+        producer: Legion::Extensions::Developer::Helpers::VerificationHandoff::EXEC_PROJECT_REPORT,
+        project_ref: 'local-verification-project', scope_ref: 'local-verification-scope', operation_id: 'verify-local',
+        implementation_ref: 'candidate-local', source_set_digest: 'a' * 64,
+        check_contract_ref: 'check-contract-local', check_contract_digest: check_digest, checks: %w[rspec rubocop]
+      }
+      expected_bytes = Legion::JSON.dump(expected)
+      expected_digest = Digest::SHA256.hexdigest(expected_bytes)
+      verification_request = {
+        schema: 1, project_ref: 'local-verification-project', request_ref: 'local-verification-request', request_revision: 1,
+        scope_ref: 'local-verification-scope', request_kind: 'construct', construction_policy: 'independently_assessed',
+        materials: [
+          { reference: 'verification-expected-local', role: 'verification_expected', byte_length: expected_bytes.bytesize, sha256: expected_digest },
+          { reference: 'check-contract-local', role: 'check_contract', byte_length: check_contract.bytesize, sha256: check_digest }
+        ],
+        initial_assignment: { operation_id: 'verify-local', max_bytes: 4096 },
+        operations: {
+          'verify-local':  {
+            action: 'verify', destination: { function_id: 17 }, input_ref: 'verify-input-local', effect_receipt_ref: 'verify-effect-local',
+            materials: %w[verification-expected-local check-contract-local], verification_expected_ref: 'verification-expected-local',
+            verification_expected_digest: expected_digest, verification_expected: expected, next_stage: 'measure-local',
+            outputs: {
+              project_verification: { reference: 'verification-report-local', role: 'project_verification', max_bytes: 65_536,
+                                      expected_absence: true },
+              next_input:           { reference: 'measure-input-local', role: 'assignment', max_bytes: 65_536, expected_absence: true }
+            }
+          },
+          'measure-local': {
+            action: 'measure', destination: { function_id: 18 }, input_ref: 'measure-input-local', effect_receipt_ref: 'measure-effect-local',
+            materials: ['verification-report-local'],
+            outputs: {
+              project_measurement: { reference: 'measurement-local', role: 'project_measurement', max_bytes: 65_536,
+                                     expected_absence: true }
+            }
+          }
+        }
+      }
+      materials = [
+        { reference: 'verification-expected-local', role: 'verification_expected', bytes: expected_bytes },
+        { reference: 'check-contract-local', role: 'check_contract', bytes: check_contract }
+      ]
+      verification_context = context.merge(function_id: 17)
+
+      recorded = owner.record_request(project_ref: 'local-verification-project', request_ref: 'local-verification-request', revision: 1,
+                                      request: verification_request, expected_revision: nil, initial_materials: materials, task_context: verification_context)
+      assignment = owner.commit_initial_assignment(project_ref: 'local-verification-project', request_ref: 'local-verification-request',
+                                                   task_context: verification_context)
+      evidence = lambda do |observed|
+        {
+          schema: 1, action: 'verify', destination: { function_id: 17 },
+          request: {
+            project_ref: 'local-verification-project', request_ref: 'local-verification-request', request_revision: 1,
+            request_digest: recorded[:request_digest], scope_ref: 'local-verification-scope'
+          },
+          input: { reference: assignment[:input_ref], digest: assignment[:input_digest] },
+          effect: { kind: 'material', identity: observed[:reference], task_id: verification_context[:task_id] },
+          observed_result: observed
+        }
+      end
+      admitted = owner.commit_effect(scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_digest: assignment[:input_digest],
+                                     expected_state: :absent, state: :admitted, payload: evidence.call({}), task_context: verification_context)
+      report_base = {
+        schema_version: 2, project_ref: 'local-verification-project', scope_ref: 'local-verification-scope', operation_id: 'verify-local',
+        implementation_ref: 'candidate-local', source_set_digest: 'a' * 64, check_contract_ref: 'check-contract-local',
+        check_contract_digest: check_digest,
+        executions: [{ start_id: 'rspec-local', check: 'rspec' }, { start_id: 'rubocop-local', check: 'rubocop' }],
+        report: { success: true, rspec: { success: true }, rubocop: { success: true } }
+      }
+      report_digest = Legion::Extensions::Exec::Helpers::SourceManifest.digest(value: report_base)
+      report = report_base.merge(success: true, status: :observed, report_digest: report_digest)
+      report_bytes = Legion::JSON.dump(report)
+      expected_result = expected.except(:schema, :claim, :producer).merge(
+        execution_refs: %w[rspec-local rubocop-local], report_digest: report_digest
+      )
+      committed = owner.commit_verification_report(
+        scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_ref: assignment[:input_ref],
+        input_digest: assignment[:input_digest],
+        producer_result: {
+          success: true, status: :observed, report: report, report_bytes: report_bytes, report_digest: report_digest,
+          verification_expected: expected_result
+        },
+        task_context: verification_context
+      )
+      observed = committed.slice(:success, :reference, :digest, :byte_length)
+      submitted = owner.commit_effect(scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_digest: assignment[:input_digest],
+                                      expected_state: admitted[:state], state: :submitted, payload: evidence.call(observed),
+                                      expected_generation: admitted[:generation], expected_receipt_digest: admitted[:transition_digest],
+                                      task_context: verification_context)
+      owner.commit_effect(scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_digest: assignment[:input_digest],
+                          expected_state: submitted[:state], state: :completed, payload: evidence.call(observed),
+                          expected_generation: submitted[:generation], expected_receipt_digest: submitted[:transition_digest],
+                          task_context: verification_context)
+      prepared = Legion::Extensions::Developer::Helpers::VerificationHandoff.successor_assignment(
+        request: verification_request, request_digest: recorded[:request_digest], verification_operation_id: assignment[:operation_id],
+        verification: { ref: committed[:reference], digest: committed[:digest], expected: committed[:verification_expected] },
+        predecessor: { ref: 'verify-effect-local', digest: owner.effect(scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id],
+                                                                        task_context: verification_context).dig(:receipt, :digest) }
+      )
+      expect(prepared).to include(success: true)
+      successor = owner.commit_verification_successor(
+        scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_ref: assignment[:input_ref],
+        input_digest: assignment[:input_digest],
+        verification: { ref: committed[:reference], digest: committed[:digest], expected: committed[:verification_expected] },
+        task_context: verification_context
+      )
+
+      receipt = owner.admission_receipt(project_ref: 'local-verification-project', request_ref: 'local-verification-request',
+                                        task_context: verification_context)
+      projection = receipt.dig(:receipt, :verification_materials, 0)
+      expect(committed).to include(reference: 'verification-report-local', digest: Digest::SHA256.hexdigest(report_bytes))
+      expect(projection).to include(reference: 'verification-report-local', digest: committed[:digest], byte_length: report_bytes.bytesize,
+                                    operation_id: 'verify-local')
+      expect(successor).to include(scope_ref: 'local-verification-scope', operation_id: 'measure-local', input_ref: 'measure-input-local')
+      expect(Legion::JSON.dump(receipt[:receipt])).not_to include(report)
+
+      other_owner = verification_context.merge(principal_id: 'process-owner-b')
+      expect(owner.admission_receipt(project_ref: 'local-verification-project', request_ref: 'local-verification-request', task_context: other_owner))
+        .to include(success: false, reason: :unavailable_material)
+    end
+
     it 'isolates identical public request references by process owner key' do
       first = owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
                                    expected_revision: nil, initial_materials: initial_materials, task_context: context)
