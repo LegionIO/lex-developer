@@ -195,6 +195,29 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
       )
     end
 
+    it 'holds an unbound LOCAL submit on a non-availability Host preflight refusal' do
+      local_owner = double('local project request owner')
+      local_context = context.except(:tenant_id).merge(
+        principal_id: 'process-owner-a', principal_type: :human, principal_source: :process, operation_owner: :process
+      )
+      recorded = admitted.merge(invocation_ref: 12, invocation_digest: 'd' * 64)
+      allow(described_class).to receive(:task_context).and_return(local_context)
+      allow(described_class).to receive(:owner).with(task_context: local_context).and_return(local_owner)
+      allow(described_class).to receive(:local_owner?).with(owner: local_owner).and_return(true)
+      allow(described_class).to receive(:local_bound_operation?).with(task_context: local_context).and_return(false)
+      allow(local_owner).to receive(:declared_initial_assignment).and_return(success: true)
+      allow(local_owner).to receive(:record_request).and_return(recorded)
+      allow(local_owner).to receive(:commit_initial_assignment).and_return(assignment)
+      allow(local_owner).to receive(:initial_assignment).and_return(assignment)
+      allow(described_class).to receive(:prepare_admitted_local_root).and_return(success: false, reason: :origin_unavailable)
+      expect(local_owner).not_to receive(:freeze_origin)
+      expect(described_class).not_to receive(:submit_admitted_local_root)
+
+      result = described_class.submit(project_ref: 'project-1', request_ref: 'request-1', request: request)
+
+      expect(result).to include(success: false, status: 'task.skipped', reason: :origin_unavailable)
+    end
+
     it 'holds after an association failure instead of submitting a root' do
       local_owner = double('local project request owner')
       local_context = context.except(:tenant_id).merge(

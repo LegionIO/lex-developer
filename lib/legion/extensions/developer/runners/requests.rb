@@ -186,17 +186,21 @@ module Legion
             args = { project_ref: project_ref, request_ref: request_ref }
             origin = admitted.slice(:invocation_ref, :invocation_digest)
             prepared = prepare_admitted_local_root(args: args, origin: origin)
-            return unless prepared[:success] == true
+            return if standalone_preflight_unavailable?(prepared: prepared)
 
-            admission_origin = local_origin(admitted: admitted, prepared: prepared, args: args)
-            if admission_origin[:success] == true
-              frozen = owner.freeze_origin(
-                **admission_origin.slice(:invocation_ref, :invocation_digest, :function_id, :args, :idempotency_key, :entry_binding),
-                task_context: task_context
-              )
-              frozen[:success] == true ? submit_local_origin(origin: admission_origin) : frozen
+            if prepared[:success] == true
+              admission_origin = local_origin(admitted: admitted, prepared: prepared, args: args)
+              if admission_origin[:success] == true
+                frozen = owner.freeze_origin(
+                  **admission_origin.slice(:invocation_ref, :invocation_digest, :function_id, :args, :idempotency_key, :entry_binding),
+                  task_context: task_context
+                )
+                frozen[:success] == true ? submit_local_origin(origin: admission_origin) : frozen
+              else
+                admission_origin
+              end
             else
-              admission_origin
+              prepared
             end
           end
 
@@ -241,6 +245,11 @@ module Legion
             admitted[:invocation_ref].is_a?(Integer) && admitted[:invocation_ref].positive? &&
               canonical_digest?(value: admitted[:invocation_digest]) && canonical_digest?(value: admitted[:request_digest]) &&
               admitted[:request_revision].is_a?(Integer) && admitted[:request_revision].positive?
+          end
+
+          def standalone_preflight_unavailable?(prepared:, **)
+            prepared.is_a?(Hash) && prepared[:success] == false &&
+              %i[workflow_unavailable managed_admission_unavailable chain_unavailable chain_inactive graph_revision_unavailable].include?(prepared[:reason])
           end
 
           def canonical_digest?(value:, **)
