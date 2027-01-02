@@ -30,10 +30,24 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
         chains: { construct: 'developer.construct.v1', consume: 'developer.consume.v1', consequence: 'developer.consequence.v1' },
         origin_resolver: Legion::Extensions::Developer::Helpers::ProjectRequest
       )
-      expect(described_class.definition_for(:submit).dig(:outputs, :construction_policy)).to eq(type: :string, nullable: true)
-      expect(described_class.definition_for(:submit).dig(:outputs, :root_task_id)).to eq(type: :integer, nullable: true)
-      expect(described_class.definition_for(:submit).dig(:outputs, :admission_mode)).to eq(type: :string, nullable: true)
-      expect(described_class.definition_for(:submit).dig(:outputs, :admission_reason)).to eq(type: :string, nullable: true)
+      expect(described_class.definition_for(:submit).dig(:outputs, :construction_policy)).to eq(type: :string, nullable: true, persist: true)
+      expect(described_class.definition_for(:submit).dig(:outputs, :root_task_id)).to eq(type: :integer, nullable: true, persist: true)
+      expect(described_class.definition_for(:submit).dig(:outputs, :admission_mode)).to eq(type: :string, nullable: true, persist: true)
+      expect(described_class.definition_for(:submit).dig(:outputs, :admission_reason)).to eq(type: :string, nullable: true, persist: true)
+    end
+
+    it 'declares persistence for every field needed to verify the completed bound root' do
+      next_input = assignment.slice(:scope_ref, :operation_id, :input_ref, :input_digest)
+      allow(described_class).to receive(:native_next).and_return(next_input)
+      result = described_class.admitted_result(
+        admitted: admitted, assignment: assignment.merge(construction_policy: 'artifact_only'), task_context: context, local: false
+      )
+      outputs = described_class.definition_for(:submit).fetch(:outputs)
+
+      expect(result).to include(success: true, status: 'task.completed', task_id: 81,
+                                construction_policy: 'artifact_only', next: next_input)
+      expect(outputs.keys).to include(*result.keys)
+      expect(outputs.values_at(*result.keys)).to all(include(persist: true))
     end
 
     it 'records declared custody and reports standalone admission without an effect or child' do

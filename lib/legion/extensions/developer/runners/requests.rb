@@ -20,13 +20,14 @@ module Legion
                                  request: { type: :object, nullable: true }, initial_materials: { type: :array, default: [] },
                                  expected_revision: { type: :integer, nullable: true } },
                        outputs: {
-                         success: { type: :boolean }, status: { type: :string }, outcome: { type: :string },
-                         project_ref: { type: :string }, request_ref: { type: :string }, request_revision: { type: :integer, nullable: true },
-                         request_digest: { type: :string, nullable: true }, scope_ref: { type: :string, nullable: true },
-                         construction_policy: { type: :string, nullable: true },
-                         task_id: { type: :integer, nullable: true }, root_task_id: { type: :integer, nullable: true },
-                         admission_mode: { type: :string, nullable: true }, admission_reason: { type: :string, nullable: true },
-                         next: { type: :hash, nullable: true }, reason: { type: :string, nullable: true }
+                         success: { type: :boolean, persist: true }, status: { type: :string, persist: true }, outcome: { type: :string, persist: true },
+                         project_ref: { type: :string, persist: true }, request_ref: { type: :string, persist: true },
+                         request_revision: { type: :integer, nullable: true, persist: true },
+                         request_digest: { type: :string, nullable: true, persist: true }, scope_ref: { type: :string, nullable: true, persist: true },
+                         construction_policy: { type: :string, nullable: true, persist: true },
+                         task_id: { type: :integer, nullable: true, persist: true }, root_task_id: { type: :integer, nullable: true, persist: true },
+                         admission_mode: { type: :string, nullable: true, persist: true }, admission_reason: { type: :string, nullable: true, persist: true },
+                         next: { type: :hash, nullable: true, persist: true }, reason: { type: :string, nullable: true, persist: true }
                        },
                        entry_binding: {
                          required: false, scope_kind: :project, selector: :request_kind,

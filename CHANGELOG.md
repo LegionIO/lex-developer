@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.18] - 2027-01-02
+
+### Fixed
+- Persist the complete declared Requests root result through the native Host result projection so Tasker can validate the saved relationship continuation against its original completed result.
+
 ## [0.1.17] - 2027-01-02
 
 ### Added
