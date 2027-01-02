@@ -66,4 +66,24 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::PythonAdapter do
 
     expect(described_class.inspect_project(assignment: invalid, sources: sources)).to eq(success: false, reason: :runtime_unavailable)
   end
+  it 'refuses native suite checks for static Python artifacts' do
+    expect(described_class.inspect_project(assignment: assignment.merge(required_checks: ['rspec']), sources: sources))
+      .to eq(success: false, reason: :unsupported_project_checks)
+  end
+
+  it 'refuses removal of the declared entry while preserving supported extra-file removal' do
+    extra = "EXTRA = 1\n"
+    material = sources.merge('src/example/extra.py' => extra)
+    permitted = assignment.merge(permitted_edits: [
+                                   { action: 'remove', path: adapter[:entry], prior_digest: Digest::SHA256.hexdigest(source) },
+                                   { action: 'remove', path: 'src/example/extra.py', prior_digest: Digest::SHA256.hexdigest(extra) }
+                                 ])
+    removed = described_class.apply(assignment: permitted, sources: material,
+                                    proposal: { format: 'remove', edits: [{ path: adapter[:entry], before: source }] })
+    expect(removed).to eq(success: false, reason: :unsupported_project)
+    valid = described_class.apply(assignment: permitted, sources: material,
+                                  proposal: { format: 'remove', edits: [{ path: 'src/example/extra.py', before: extra }] })
+    expect(valid).to include(success: true, affected_paths: ['src/example/extra.py'])
+    expect(valid[:sources]).not_to have_key('src/example/extra.py')
+  end
 end

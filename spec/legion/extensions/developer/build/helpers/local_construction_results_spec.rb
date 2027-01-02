@@ -147,6 +147,22 @@ RSpec.describe 'LOCAL Developer Construction and Results' do
     )
     expect(material).to include(success: true)
     expect(Legion::Extensions::Developer::Helpers::ProjectSchema.json_load(material[:material])).to include(claim: 'technical_result')
+    status = Legion::Extensions::Developer::Helpers::RequestStatus.read(
+      project_ref: request[:project_ref], request_ref: request[:request_ref], task_context: result_context
+    )
+    expect(status).to include(success: true, status: 'task.completed', outcome: 'constructed',
+                              receipt_ref: terminal[:receipt_ref], receipt_digest: terminal[:receipt_digest],
+                              operation_id: result_input[:operation_id], input_ref: result_input[:input_ref], input_digest: result_input[:input_digest])
+    expect(status[:result]).to include(claim: 'technical_result', candidate_ref: result[:candidate_ref], candidate_digest: result[:candidate_digest])
+    expect(status[:effect]).to eq(terminal[:effect])
+    expect(status).not_to have_key(:assessment)
+    allow(owner).to receive(:read_material).and_wrap_original do |original, **arguments|
+      read = original.call(**arguments)
+      arguments[:reference] == terminal[:receipt_ref] ? read.merge(material: "#{read[:material]} ") : read
+    end
+    expect(Legion::Extensions::Developer::Helpers::RequestStatus.read(
+             project_ref: request[:project_ref], request_ref: request[:request_ref], task_context: result_context
+           )).to include(success: false, status: 'unavailable', reason: :digest_mismatch)
     expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(2)
   end
 
@@ -191,6 +207,9 @@ RSpec.describe 'LOCAL Developer Construction and Results' do
       success: true, construction_policy: 'artifact_only', terminal_selection: 'factory_receipt',
       next: { scope_ref: 'local-build-scope', operation_id: 'factory-local', input_ref: 'factory-input-local', input_digest: be_a(String) }
     )
+    outputs = Legion::Extensions::Developer::Build::Runners::Construction.definition_for(:construct).fetch(:outputs)
+    expect(outputs.keys).to include(*result.keys)
+    expect(outputs.values_at(*result.keys)).to all(include(persist: true))
     expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
   end
 

@@ -23,7 +23,7 @@ module Legion
             context = operation_context(task_context: task_context)
             local_candidate?(context: context) && local_owner(context: context)
           rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e
-            handle_exception(e, level: :debug, operation: :local_project_scope)
+            handle_exception(e, level: :warn, operation: :local_project_scope)
             false
           end
 
@@ -31,7 +31,7 @@ module Legion
             context ||= operation_context(task_context: task_context)
             context[:tenant_id].nil? && local_execution_context?(context: context)
           rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e
-            handle_exception(e, level: :debug, operation: :local_project_scope)
+            handle_exception(e, level: :warn, operation: :local_project_scope)
             false
           end
 
@@ -46,7 +46,7 @@ module Legion
             context[:tenant_id].nil? && context[:local_operation] == true && binding.is_a?(Hash) &&
               valid_bound_local_binding?(binding: binding, context: context) && valid_local_lineage?(context: context)
           rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e
-            handle_exception(e, level: :debug, operation: :local_project_scope)
+            handle_exception(e, level: :warn, operation: :local_project_scope)
             false
           end
 
@@ -106,6 +106,24 @@ module Legion
                 owner_key: owner_key, invocation_ref: invocation_ref, invocation_digest: invocation_digest, association: association
               )
               Legion::Extensions::Developer::Helpers::ProjectRequest.origin_receipt(row: stored, association: association)
+            end
+          end
+
+          def saved_origin(project_ref:, request_ref:, task_context: nil, **)
+            local_custody(task_context: task_context) do |owner_key|
+              row = Legion::Data::Model::Local::Developer::Request.resolve_record(
+                owner_key: owner_key, project_ref: project_ref, request_ref: request_ref, task_context: task_context
+              )
+              association = Legion::Data::Model::Local::Developer::Request.read_invocation_association(
+                owner_key: owner_key, invocation_ref: row[:id], invocation_digest: row[:request_digest]
+              )
+              if association
+                association = Legion::Extensions::Developer::Helpers::ProjectRequest.validated_origin_association(
+                  row: row, association: association, function_id: association[:function_id],
+                  args: { project_ref: project_ref, request_ref: request_ref }
+                )
+              end
+              { success: true, association: association }
             end
           end
 
@@ -575,6 +593,8 @@ module Legion
             keys = case operation[:action]
                    when 'construct' then %i[candidate_ref candidate_digest]
                    when 'verify' then %i[verification_ref verification_digest]
+                   when 'measure' then %i[measurement_ref measurement_digest]
+                   when 'grade' then %i[assessment_ref assessment_digest]
                    else reject!(reason: :invalid_manifest)
                    end
             reject!(reason: :effect_conflict) unless observed.is_a?(Hash)

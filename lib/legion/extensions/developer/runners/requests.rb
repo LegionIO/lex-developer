@@ -2,6 +2,7 @@
 
 require 'legion/extensions/developer/helpers/project_request'
 require 'legion/extensions/developer/helpers/destination_resolver'
+require 'legion/extensions/developer/helpers/request_status'
 
 module Legion
   module Extensions
@@ -44,6 +45,11 @@ module Legion
                          request_revision: { type: :integer, nullable: true }, request_digest: { type: :string, nullable: true },
                          status: { type: :string }, receipt_ref: { type: :string, nullable: true },
                          receipt_digest: { type: :string, nullable: true }, admission_receipt: { type: :hash, nullable: true },
+                         root_task_id: { type: :integer, nullable: true }, root_status: { type: :string, nullable: true },
+                         entry_binding: { type: :hash, nullable: true }, graph_revision: { type: :string, nullable: true },
+                         operation_id: { type: :string, nullable: true }, input_ref: { type: :string, nullable: true },
+                         input_digest: { type: :string, nullable: true }, result: { type: :hash, nullable: true },
+                         effect: { type: :hash, nullable: true }, assessment: { type: :hash, nullable: true },
                          outcome: { type: :string }, reason: { type: :string, nullable: true }
                        },
                        remote_invocable: true, mcp_exposed: false, idempotent: true
@@ -79,40 +85,11 @@ module Legion
 
           def status(project_ref:, request_ref:, **)
             if valid_references?(project_ref: project_ref, request_ref: request_ref)
-              context = task_context
-              custody_owner = owner(task_context: context)
-              status_for_owner(owner: custody_owner, project_ref: project_ref, request_ref: request_ref, task_context: context)
+              Legion::Extensions::Developer::Helpers::RequestStatus.read(
+                project_ref: project_ref, request_ref: request_ref, task_context: task_context
+              )
             else
               hold(project_ref: project_ref, request_ref: request_ref, status: 'unavailable', reason: :invalid_reference)
-            end
-          end
-
-          def status_for_owner(owner:, project_ref:, request_ref:, task_context:, **)
-            request = owner.resolve_request(project_ref: project_ref, request_ref: request_ref, task_context: task_context)
-            if request[:success]
-              status_with_assignment(request: request, owner: owner, project_ref: project_ref, request_ref: request_ref, task_context: task_context)
-            else
-              hold(project_ref: project_ref, request_ref: request_ref, status: 'unavailable', reason: request[:reason])
-            end
-          end
-
-          def status_with_assignment(request:, owner:, project_ref:, request_ref:, task_context:, **)
-            assignment = owner.initial_assignment(project_ref: project_ref, request_ref: request_ref, task_context: task_context)
-            if assignment[:success]
-              status_result(request: request, owner: owner, project_ref: project_ref, request_ref: request_ref, task_context: task_context)
-            else
-              hold(project_ref: project_ref, request_ref: request_ref, status: 'unavailable', reason: assignment[:reason])
-            end
-          end
-
-          def status_result(request:, owner:, project_ref:, request_ref:, task_context:, **)
-            result = request.slice(:project_ref, :request_ref, :request_revision, :request_digest, :scope_ref)
-                            .merge(success: true, status: 'task.pending', outcome: :admitted)
-            receipt = local_admission_receipt(owner: owner, project_ref: project_ref, request_ref: request_ref, task_context: task_context)
-            if receipt[:success]
-              receipt[:receipt] ? result.merge(admission_receipt: receipt[:receipt]) : result
-            else
-              hold(project_ref: project_ref, request_ref: request_ref, status: 'unavailable', reason: receipt[:reason])
             end
           end
 

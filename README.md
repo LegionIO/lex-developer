@@ -56,10 +56,12 @@ this Ruby namespace and file-path correction.
 
 Native extension Data discovery applies migration 001 and loads the named
 `Legion::Extensions::Developer::Data::Model::{DeveloperRequest,DeveloperMaterial,DeveloperEffect}` models. Keep its additive
-tables when reversing a package upgrade. Custody is disabled by default:
+tables when reversing a package upgrade. Custody and construction default to enabled;
+explicit false settings remain effective:
 
 ```ruby
-{ custody: { enabled: false, max_material_bytes: 1_048_576, max_manifest_entries: 1024 } }
+{ custody: { enabled: true, local_enabled: true, max_material_bytes: 1_048_576, max_manifest_entries: 1024 },
+  build: { enabled: true, service_enabled: true } }
 ```
 
 Configure this under `extensions.developer` through normal host settings. Enabling
@@ -492,3 +494,19 @@ native extension matches the preview ABI. Stable Ruby uses normal platform resol
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Reading project outcomes
+
+`Requests.status(project_ref:, request_ref:, **)` and the pure helper
+`Legion::Extensions::Developer::Helpers::RequestStatus.read(project_ref:, request_ref:, task_context: nil, **)`
+read existing owner-scoped request, assignment, effect and material records. Neither
+submits work. A committed terminal result returns its original operation/input/receipt
+references and digests, raw `result` document and original `effect` receipt. An actual
+independent Eval assessment additionally returns `assessment` with its custody
+`reference`, `digest`, raw `artifact`, producer `effect` and operation/input identity.
+An artifact-only Factory receipt remains a technical result with unassessed quality.
+Missing terminal evidence stays pending; conflicting evidence returns unavailable.
+
+Construction uses public `Legion::LLM.chat` with native model selection and eligible
+tool discovery. Requests and Construction declare their complete continuation results
+for native Host persistence before Tasker checks installed relationships.

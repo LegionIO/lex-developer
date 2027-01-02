@@ -68,6 +68,7 @@ module Legion
               @adapter_assignment = @assignment.merge(
                 source_manifest: @source_manifest, permitted_edits: @request.fetch(:permitted_edits, [])
               )
+              @adapter_assignment[:required_checks] = @request[:required_checks] if @request.key?(:required_checks)
               @inspection = @adapter.inspect_project(
                 assignment: @adapter_assignment, sources: @sources
               )
@@ -364,6 +365,7 @@ module Legion
                 predecessor_effect_ref: receipt[:reference], predecessor_effect_digest: receipt[:digest],
                 candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest]
               )
+              assignment.merge!(@assignment.slice(:evaluator_ref, :evaluator_digest).compact)
               if selection
                 assignment.merge!(terminal_selection_projection(selection: selection))
                 assignment.merge!(selection[:selection].slice(:assessment_ref, :assessment_digest, :project_report_ref, :project_report_digest).compact)

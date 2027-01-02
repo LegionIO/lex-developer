@@ -21,6 +21,15 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Authoring do
     )
   end
 
+  it 'uses the public native chat entry with automatic tools and no pinned model or provider' do
+    expect(Legion::LLM).to receive(:chat).with(hash_including(
+                                                 message: be_a(String), tools: nil, intent: { capability: :moderate },
+                                                 agent: be_a(Hash), tracing: {}, thinking: {}
+                                               )).and_return(response(audit: {}))
+
+    expect(described_class.generate(work_item: work_item, context: context, policy: policy)).to include(success: true)
+  end
+
   it 'records consumed context only when the final canonical field contains the exact offered prompt bytes' do
     offered = Legion::Extensions::Developer::Helpers::PromptBuilder.construction_prompt_document(
       work_item: work_item, context: context, legal_edits: [], strategy: {}
@@ -35,7 +44,7 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Authoring do
         }
       ]
     }
-    allow(Legion::LLM::Prompt).to receive(:dispatch).and_return(response(audit: audit))
+    allow(Legion::LLM).to receive(:chat).and_return(response(audit: audit))
 
     result = described_class.generate(work_item: work_item, context: context, policy: policy, consumption: consumption)
 
@@ -46,7 +55,7 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Authoring do
 
   it 'records a replay without fresh consumption when the effective attempt is a cache replay' do
     audit = { effective_input: [{ request_id: 'request-1', outcome: :cache_replay }] }
-    allow(Legion::LLM::Prompt).to receive(:dispatch).and_return(response(audit: audit))
+    allow(Legion::LLM).to receive(:chat).and_return(response(audit: audit))
 
     result = described_class.generate(work_item: work_item, context: context, policy: policy, consumption: consumption)
 

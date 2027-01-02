@@ -17,13 +17,14 @@ module Legion
               )
               return offered unless offered[:success]
 
-              response = Legion::LLM::Prompt.dispatch(
-                offered[:prompt],
-                tools: [],
-                intent: policy.fetch(:intent, { capability: :moderate }),
-                agent: { id: 'developer-construction', name: 'Developer Construction', type: :autonomous, goal: work_item[:title] || 'construct artifact' },
-                tracing: policy.fetch(:tracing, {}), thinking: policy.fetch(:thinking, {})
-              )
+              # Published 0.16.41's stateful helper cannot forward this native request; public chat is required.
+              # rubocop:disable-next Legion/HelperMigration/DirectLlm
+              response = Legion::LLM.chat(message: offered[:prompt],
+                                          tools: policy[:tools],
+                                          intent: policy.fetch(:intent, { capability: :moderate }),
+                                          agent: { id: 'developer-construction', name: 'Developer Construction', type: :autonomous,
+                                                   goal: work_item[:title] || 'construct artifact' },
+                                          tracing: policy.fetch(:tracing, {}), thinking: policy.fetch(:thinking, {}))
               {
                 success: true, content: response.message[:content], model: response.routing[:model], provider: response.routing[:provider],
                 offered_prompt: offered[:offered], consumed_context: effective_context_consumption(

@@ -49,11 +49,16 @@ module Legion
                 snapshot(row: winner)
               end
 
-              def resolve_record(owner_key:, project_ref: nil, request_ref: nil, scope_ref: nil, **)
+              def resolve_record(owner_key:, project_ref: nil, request_ref: nil, scope_ref: nil, task_context: nil, **)
                 reject! unless scope_ref || (project_ref && request_ref)
 
                 rows = on.where(owner_key: owner_key)
                 rows = scope_ref ? rows.where(scope_ref: scope_ref) : rows.where(project_ref: project_ref, request_ref: request_ref)
+                binding = operation_context(task_context: task_context)[:entry_binding]
+                if binding
+                  reject!(reason: :request_revision_mismatch) unless binding.is_a?(Hash) && binding[:tenant_id].nil?
+                  rows = rows.where(revision: binding[:request_revision], request_digest: binding[:request_digest], scope_ref: binding[:scope_ref])
+                end
                 matches = rows.limit(2).all
                 reject!(reason: :unavailable_material) if matches.empty?
                 reject!(reason: :request_revision_ambiguous) if matches.size > 1

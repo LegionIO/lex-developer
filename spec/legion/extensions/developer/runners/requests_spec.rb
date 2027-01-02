@@ -362,68 +362,20 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
   end
 
   describe '.status' do
-    it 'projects a declared initial assignment as pending without synthesizing a receipt' do
-      expect(owner).to receive(:resolve_request).with(project_ref: 'project-1', request_ref: 'request-1', task_context: context).and_return(admitted)
-      expect(owner).to receive(:initial_assignment).with(project_ref: 'project-1', request_ref: 'request-1', task_context: context)
-                                                   .and_return(assignment)
+    it 'uses the ordinary read-only owner projection without submitting work' do
+      projection = admitted.merge(status: 'task.completed', receipt_ref: 'result-1', receipt_digest: 'c' * 64)
+      expect(Legion::Extensions::Developer::Helpers::RequestStatus).to receive(:read).with(
+        project_ref: 'project-1', request_ref: 'request-1', task_context: context
+      ).and_return(projection)
+      expect(owner).not_to receive(:record_request)
 
-      result = described_class.status(project_ref: 'project-1', request_ref: 'request-1')
-
-      expect(result).to eq(admitted.merge(status: 'task.pending', outcome: :admitted))
-      expect(result).not_to have_key(:receipt_ref)
-      expect(result).not_to have_key(:receipt_digest)
+      expect(described_class.status(project_ref: 'project-1', request_ref: 'request-1')).to eq(projection)
     end
 
-    it 'holds unavailable custody without inventing status' do
-      allow(owner).to receive(:resolve_request).and_return(success: false, reason: :unavailable_material)
+    it 'rejects malformed references before reading custody' do
+      expect(Legion::Extensions::Developer::Helpers::RequestStatus).not_to receive(:read)
 
-      result = described_class.status(project_ref: 'project-1', request_ref: 'request-1')
-
-      expect(result).to eq(success: false, project_ref: 'project-1', request_ref: 'request-1', status: 'unavailable',
-                           outcome: :unavailable, reason: :unavailable_material)
-    end
-
-    it 'adds a content-free admission receipt only for local custody' do
-      local_owner = double('local project request owner')
-      local_context = context.except(:tenant_id).merge(principal_id: 'process-owner-a', principal_type: :human,
-                                                       principal_source: :process, operation_owner: :process)
-      receipt = {
-        schema:             1,
-        request:            { id: 12, project_ref: 'project-1', request_ref: 'request-1', revision: 1, request_digest: 'a' * 64, scope_ref: 'scope-1' },
-        initial_assignment: { material_id: 14, reference: 'construct-input-1', digest: 'b' * 64, byte_length: 120,
-                              operation_id: 'construct-1', input_ref: 'construct-input-1', input_digest: 'b' * 64 },
-        materials:          []
-      }
-      allow(described_class).to receive(:task_context).and_return(local_context)
-      allow(Legion::Extensions::Developer::Helpers::LocalProjectRequest).to receive(:local_candidate?).with(task_context: local_context).and_return(true)
-      allow(described_class).to receive(:owner).with(task_context: local_context).and_return(local_owner)
-      allow(described_class).to receive(:local_owner?).with(owner: local_owner).and_return(true)
-      allow(local_owner).to receive(:resolve_request).and_return(admitted)
-      allow(local_owner).to receive(:initial_assignment).and_return(assignment)
-      expect(local_owner).to receive(:admission_receipt).with(project_ref: 'project-1', request_ref: 'request-1', task_context: local_context)
-                                                        .and_return(success: true, receipt: receipt)
-
-      result = described_class.status(project_ref: 'project-1', request_ref: 'request-1')
-
-      expect(result).to eq(admitted.merge(status: 'task.pending', outcome: :admitted, admission_receipt: receipt))
-    end
-
-    it 'holds local status when the content-free receipt cannot be verified' do
-      local_owner = double('local project request owner')
-      local_context = context.except(:tenant_id).merge(principal_id: 'process-owner-a', principal_type: :human,
-                                                       principal_source: :process, operation_owner: :process)
-      allow(described_class).to receive(:task_context).and_return(local_context)
-      allow(Legion::Extensions::Developer::Helpers::LocalProjectRequest).to receive(:local_candidate?).with(task_context: local_context).and_return(true)
-      allow(described_class).to receive(:owner).with(task_context: local_context).and_return(local_owner)
-      allow(described_class).to receive(:local_owner?).with(owner: local_owner).and_return(true)
-      allow(local_owner).to receive(:resolve_request).and_return(admitted)
-      allow(local_owner).to receive(:initial_assignment).and_return(assignment)
-      allow(local_owner).to receive(:admission_receipt).and_return(success: false, reason: :unavailable_material)
-
-      result = described_class.status(project_ref: 'project-1', request_ref: 'request-1')
-
-      expect(result).to eq(success: false, project_ref: 'project-1', request_ref: 'request-1', status: 'unavailable',
-                           outcome: :unavailable, reason: :unavailable_material)
+      expect(described_class.status(project_ref: '', request_ref: 'request-1')).to include(success: false, reason: :invalid_reference)
     end
   end
 

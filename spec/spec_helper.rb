@@ -82,6 +82,7 @@ RSpec.configure do |config|
   config.before do
     Legion::Cache.flush
     allow(Legion::LLM::Prompt).to receive(:dispatch).and_return(synthetic_model_reply)
+    allow(Legion::LLM).to receive(:chat).and_return(synthetic_model_reply)
     allow(Legion::Extensions::Exec::Helpers::Worktree).to receive(:remove).and_return(success: true)
   end
 

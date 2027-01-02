@@ -83,6 +83,22 @@ module Legion
           # Host invokes this before it derives any chain or graph commitment.
           # The owner returns immutable request facts and its stable key only;
           # Host alone maps request_kind to the active declared workflow.
+          def saved_origin(project_ref:, request_ref:, task_context: nil, **)
+            custody(task_context: task_context) do
+              row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.resolve_record(
+                project_ref: project_ref, request_ref: request_ref, task_context: task_context
+              )
+              association = Legion::Extensions::Developer::Data::Model::DeveloperRequest.invocation_association(row: row)
+              if association
+                association = validated_origin_association(
+                  row: row, association: association, function_id: association[:function_id],
+                  args: { project_ref: project_ref, request_ref: request_ref }
+                )
+              end
+              { success: true, association: association }
+            end
+          end
+
           def prepare_origin(function_id:, args:, origin:, task_context: nil, **)
             if local_origin_context?(task_context: task_context)
               return local_origin_preparation(function_id: function_id, args: args, origin: origin,

@@ -2,7 +2,13 @@
 
 ## [0.1.18] - 2027-01-02
 
+### Added
+- Expose immutable terminal result and optional independent assessment evidence through the read-only RequestStatus helper used by Requests.status, refusing mismatched effect, assignment, or material lineage.
+
 ### Fixed
+- Validate genuine measured and assessed LOCAL successor material references against their completed producer effect.
+- Refuse unsupported Python suite requests and recheck declared package entry/layout after static edits.
+- Preserve the complete Construction continuation result and use public native chat authoring with automatic eligible tools.
 - Persist the complete declared Requests root result through the native Host result projection so Tasker can validate the saved relationship continuation against its original completed result.
 
 ## [0.1.17] - 2027-01-02
