@@ -30,7 +30,7 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Authoring do
     expect(described_class.generate(work_item: work_item, context: context, policy: policy)).to include(success: true)
   end
 
-  it 'records consumed context only when the final canonical field contains the exact offered prompt bytes' do
+  it 'retains exact canonical context evidence while keeping submission conformance unknown' do
     offered = Legion::Extensions::Developer::Helpers::PromptBuilder.construction_prompt_document(
       work_item: work_item, context: context, legal_edits: [], strategy: {}
     )
@@ -49,7 +49,7 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Authoring do
     result = described_class.generate(work_item: work_item, context: context, policy: policy, consumption: consumption)
 
     expect(result).to include(success: true, content: content)
-    expect(result[:consumed_context]).to include(state: :consumed, request_id: 'request-1')
+    expect(result[:consumed_context]).to include(state: :unknown, reason: :submission_conformance_unavailable, request_id: 'request-1')
     expect(result[:consumed_context].dig(:effective_input, :ranges, 0)).to include(path: 'producer:example', sha256: Digest::SHA256.hexdigest(source))
   end
 
@@ -60,5 +60,11 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Authoring do
     result = described_class.generate(work_item: work_item, context: context, policy: policy, consumption: consumption)
 
     expect(result[:consumed_context]).to include(state: :replayed, reason: :cache_replay)
+  end
+  it 'does not accept a false encoding declaration as exact context evidence' do
+    text = 'source'
+    field = { bytes: text.bytesize, sha256: Digest::SHA256.hexdigest(text), encoding: 'ASCII-8BIT' }
+
+    expect(described_class.valid_effective_field?(field: field, text: text)).to be(false)
   end
 end

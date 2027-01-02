@@ -218,7 +218,7 @@ module Legion
             source
           end
 
-          def initial_material_source(row:, reference:, role:, **)
+          def initial_material_source(row:, reference:, role:, material_digest:, byte_length:, **)
             declaration = row[:request].fetch(:materials, []).find { |item| item[:reference] == reference && item[:role] == role }
             return {} unless declaration&.key?(:source)
 
@@ -226,7 +226,7 @@ module Legion
             reject!(reason: :source_provenance_unavailable) unless encoded.is_a?(String)
             context = json_load(encoded.to_s)
             valid = context.is_a?(Hash) && context[:schema] == 1 && context[:request_digest] == row[:request_digest] &&
-                    context[:materials].is_a?(Array) && context[:materials].include?(declaration.slice(:reference, :role, :byte_length, :sha256)) &&
+                    declaration[:sha256] == material_digest && declaration[:byte_length] == byte_length &&
                     [context[:native_task_ref], context[:function_id]].all? { |value| value.is_a?(Integer) && value.positive? }
             reject!(reason: :source_provenance_conflict) unless valid
             source = validate_material_source(request: row[:request], material: declaration,

@@ -50,9 +50,10 @@ module Legion
             )
             predecessor(assignment: assignment)
             slot, acknowledgement = output_acknowledgement(operation: operation, payload: payload, role: role)
-            artifact = material(operation_id: operation_id, reference: acknowledgement[:reference], digest: acknowledgement[:digest], role: role,
-                                byte_length: acknowledgement[:byte_length], max_bytes: slot[:max_bytes])
-            { reference: acknowledgement[:reference], digest: acknowledgement[:digest], artifact: artifact, assignment: assignment,
+            record = material(operation_id: operation_id, reference: acknowledgement[:reference], digest: acknowledgement[:digest], role: role,
+                              byte_length: acknowledgement[:byte_length], max_bytes: slot[:max_bytes], raw: true)
+            { reference: acknowledgement[:reference], digest: acknowledgement[:digest], artifact: record[:artifact],
+              material_bytes: record[:material_bytes], assignment: assignment,
               effect: receipt, operation_id: operation_id, input_ref: operation[:input_ref], input_digest: input_digest }
           end
 
@@ -100,7 +101,7 @@ module Legion
                                                      receipt[:digest] == expected && digest(bytes: bytes(value: receipt[:payload])) == expected
           end
 
-          def material(operation_id:, reference:, digest:, role:, byte_length: nil, max_bytes: nil, **)
+          def material(operation_id:, reference:, digest:, role:, byte_length: nil, max_bytes: nil, raw: false, **)
             value = checked(result: @owner.read_material(scope_ref: @request[:scope_ref], operation_id: operation_id,
                                                          reference: reference, digest: digest, role: role, task_context: @context, **@origin))
             encoded = value[:material]
@@ -108,7 +109,7 @@ module Legion
                                                      (!byte_length || encoded.bytesize == byte_length) && (!max_bytes || encoded.bytesize <= max_bytes)
             decoded = json_load(encoded)
             reject!(reason: :invalid_result_material) unless decoded.is_a?(Hash)
-            decoded
+            raw ? { artifact: decoded, material_bytes: encoded } : decoded
           end
         end
       end

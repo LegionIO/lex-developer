@@ -11,7 +11,7 @@ jobs:
     uses: LegionIO/.github/.github/workflows/ci.yml@main
     with:
       companion-gems: &developer-gems >-
-        ${{ github.event_name == 'pull_request' && '{"lex-exec":{"ref":"d7a16872ece92adfbdee334e0ff525fe24580002","repository":"LegionIO/lex-exec"},"lex-github":{"ref":"95651936be2b35228cd933836888e76b8249fa5f","repository":"LegionIO/lex-github"},"lex-validator":{"ref":"e025144a01051f9abf64b57fde18ac45bd907008","repository":"LegionIO/lex-validator"}}' || '{}' }}
+        ${{ github.event_name == 'pull_request' && '{"lex-exec":{"ref":"9f3c48bd8b469fe838d30853cadc46555018688e","repository":"LegionIO/lex-exec"},"lex-github":{"ref":"95651936be2b35228cd933836888e76b8249fa5f","repository":"LegionIO/lex-github"},"lex-validator":{"ref":"e025144a01051f9abf64b57fde18ac45bd907008","repository":"LegionIO/lex-validator"}}' || '{}' }}
 
   excluded-files:
     uses: LegionIO/.github/.github/workflows/excluded-files.yml@main

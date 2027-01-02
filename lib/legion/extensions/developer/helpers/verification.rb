@@ -2,6 +2,7 @@
 
 require 'legion/extensions/developer/build/helpers/assignment'
 require 'legion/extensions/developer/helpers/successor_input'
+require 'legion/extensions/developer/helpers/verification_production'
 
 module Legion
   module Extensions
@@ -12,9 +13,9 @@ module Legion
         class Verification
           include Legion::Extensions::Helpers::Lex
 
-          def initialize(scope_ref:, operation_id:, input_ref:, input_digest:, producer_result:, **)
+          def initialize(scope_ref:, operation_id:, input_ref:, input_digest:, **)
             @arguments = { scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest }
-            @producer_result = producer_result
+            # A supplied legacy producer_result is ordinary caller data, never execution evidence.
           end
 
           def record(**)
@@ -25,6 +26,10 @@ module Legion
             resolve_operation
             @prior = @owner.effect(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], task_context: @task_context)
             @owner.reject!(reason: @prior[:reason]) unless @prior[:success]
+            @production = Legion::Extensions::Developer::Helpers::VerificationProduction.new(
+              assignment: @assignment, task_context: @task_context, owner: @owner
+            )
+            @production.prepare if @prior[:state] == :absent
             replay = @prior[:state] == :completed
             acknowledgement = @prior[:state] == :absent ? publish_report : recover_acknowledgement
             validate_acknowledgement(acknowledgement: acknowledgement)
@@ -57,9 +62,17 @@ module Legion
             )
             @owner.reject!(reason: admitted[:reason]) unless admitted[:success]
             @prior = admitted
+            produced = @production.produce
+            accepted = Legion::Extensions::Developer::Helpers::VerificationHandoff.producer_result(
+              result: produced, declaration: @assignment[:verification_expected]
+            )
+            @owner.reject!(reason: accepted[:reason]) unless accepted[:success]
+            @producer = @production.marker(expected: accepted[:verification_expected], report_digest: accepted[:report_digest])
+            # Physical checks have returned. Save their actual source before the report-material write.
+            change_effect(state: :uncertain, acknowledgement: nil)
             committed = @owner.commit_verification_report(
               scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], input_ref: @arguments[:input_ref],
-              input_digest: @arguments[:input_digest], producer_result: @producer_result, task_context: @task_context
+              input_digest: @arguments[:input_digest], producer_result: produced, task_context: @task_context
             )
             @owner.reject!(reason: committed[:reason]) unless committed[:success]
             @verification = committed.slice(:reference, :digest, :verification_expected)
@@ -69,8 +82,11 @@ module Legion
 
           def recover_acknowledgement(**)
             @owner.reject!(reason: :effect_state_unavailable) unless %i[admitted submitted uncertain completed].include?(@prior[:state])
-            receipt = @prior[:receipt]
-            return receipt[:payload][:observed_result] if receipt
+            source = @prior[:receipt] || @prior[:transition]
+            observed = source&.dig(:payload, :observed_result)
+            @producer = observed && observed[:producer]
+            @owner.reject!(reason: :verification_producer_unverified) unless @producer.is_a?(Hash)
+            return observed.slice(:success, :reference, :digest, :byte_length) if observed[:reference]
 
             material = @owner.read_material(
               scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], reference: @slot[:reference],
@@ -95,7 +111,8 @@ module Legion
 
           def complete_effect(acknowledgement:, **)
             change_effect(state: :completed, acknowledgement: acknowledgement)
-            @owner.reject!(reason: :effect_conflict) unless @prior[:receipt]&.dig(:payload, :observed_result) == acknowledgement
+            expected = acknowledgement.merge(producer: @producer)
+            @owner.reject!(reason: :effect_conflict) unless @prior[:receipt]&.dig(:payload, :observed_result) == expected
           end
 
           def change_effect(state:, acknowledgement:, **)
@@ -129,6 +146,8 @@ module Legion
             @owner.reject!(reason: accepted[:reason]) unless accepted[:success]
             @verification = acknowledgement.slice(:reference, :digest).merge(verification_expected: accepted[:verification_expected])
             @report_digest = accepted[:report_digest]
+            expected_source = @production.marker(expected: accepted[:verification_expected], report_digest: @report_digest)
+            @owner.reject!(reason: :verification_producer_unverified) unless @producer == expected_source
           end
 
           def commit_successor(**)
@@ -160,10 +179,12 @@ module Legion
               request[:tenant_id] = @task_context[:tenant_id]
               effect[:root_task_id] = @task_context[:master_id] || @task_context[:task_id]
             end
+            observed = acknowledgement ? acknowledgement.slice(:success, :reference, :digest, :byte_length) : {}
+            observed[:producer] = @producer if @producer
             {
               schema: 1, action: @assignment[:action], destination: @assignment[:destination], request: request,
               input: { reference: @arguments[:input_ref], digest: @arguments[:input_digest] }, effect: effect,
-              observed_result: acknowledgement ? acknowledgement.slice(:success, :reference, :digest, :byte_length) : {}
+              observed_result: observed
             }
           end
 
@@ -177,7 +198,17 @@ module Legion
           end
 
           def unavailable(reason:, **)
-            @arguments.merge(success: false, status: 'task.skipped', outcome: :unavailable, reason: reason)
+            result = @arguments.merge(success: false, status: 'task.skipped', outcome: :unavailable, reason: reason)
+            receipt = @prior && @prior[:receipt]
+            return result unless receipt
+
+            observed = receipt.dig(:payload, :observed_result)
+            result[:effect] = receipt
+            if observed.is_a?(Hash) && observed[:reference] == @slot[:reference]
+              result[:verification_ref] = observed[:reference]
+              result[:verification_digest] = observed[:digest]
+            end
+            result
           end
 
           def local_owner?(**)

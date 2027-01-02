@@ -132,7 +132,7 @@ module Legion
             evidence = @evidence.output(operation_id: operation_id.to_s, operation: operation, effect: effect, role: 'assessment')
             verify_assessment_identity(evidence: evidence)
             reject!(reason: :assessment_identity_mismatch) unless evidence[:reference] == reference && evidence[:digest] == expected_digest
-            evidence.except(:assignment)
+            evidence.except(:assignment, :material_bytes)
           end
 
           def verify_assessment_identity(evidence:, **)

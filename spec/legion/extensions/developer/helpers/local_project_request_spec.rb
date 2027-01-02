@@ -199,7 +199,7 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       expect(Legion::JSON.dump(receipt[:receipt])).not_to include(need)
     end
 
-    it 'projects an actual owner-scoped verification material without report bytes' do
+    it 'projects unqualified report metadata without inventing a verification producer effect' do
       check_contract = Legion::JSON.dump(
         {
           schema_version: 1, checks: %w[rspec rubocop], rspec_example_ids: ['./spec/local_spec.rb[1:1]'],
@@ -272,33 +272,32 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
         success: true, status: :observed, report: report, report_bytes: report_bytes, report_digest: report_digest,
         verification_expected: expected_result
       }
-      result = with_task_context(verification_context) do
+      refused = with_task_context(verification_context) do
         Legion::Extensions::Developer::Helpers::Verification.new(
-          scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_ref: assignment[:input_ref],
-          input_digest: assignment[:input_digest], producer_result: producer_result
+          **assignment.slice(:scope_ref, :operation_id, :input_ref, :input_digest), producer_result: producer_result
         ).record
       end
+      expect(refused).to include(success: false, reason: :verification_workspace_unavailable)
+      # Generic material import is inspectable data; it has no producing effect and cannot qualify managed measurement.
+      result = with_task_context(verification_context) do
+        owner.commit_verification_report(**assignment.slice(:scope_ref, :operation_id, :input_ref, :input_digest),
+                                         producer_result: producer_result, task_context: verification_context)
+      end
       replayed = with_task_context(verification_context) do
-        Legion::Extensions::Developer::Helpers::Verification.new(
-          scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_ref: assignment[:input_ref],
-          input_digest: assignment[:input_digest], producer_result: producer_result
-        ).record
+        owner.commit_verification_report(**assignment.slice(:scope_ref, :operation_id, :input_ref, :input_digest),
+                                         producer_result: producer_result, task_context: verification_context)
       end
 
       receipt = owner.admission_receipt(project_ref: 'local-verification-project', request_ref: 'local-verification-request',
                                         task_context: verification_context)
       projection = receipt.dig(:receipt, :verification_materials, 0)
-      expect(result).to include(success: true, status: 'task.completed', outcome: :recorded, verification_ref: 'verification-report-local',
-                                verification_digest: Digest::SHA256.hexdigest(report_bytes), report_digest: report_digest)
-      expect(result).not_to have_key(:next)
-      expect(replayed).to include(success: true, status: 'task.completed', outcome: :recorded, verification_ref: 'verification-report-local')
-      expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
-      expect(projection).to include(reference: 'verification-report-local', digest: result[:verification_digest], byte_length: report_bytes.bytesize,
+      expect(result).to include(success: true, reference: 'verification-report-local', digest: Digest::SHA256.hexdigest(report_bytes),
+                                report_digest: report_digest)
+      expect(replayed).to eq(result)
+      expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(0)
+      expect(projection).to include(reference: 'verification-report-local', digest: result[:digest], byte_length: report_bytes.bytesize,
                                     operation_id: 'verify-local')
-      expect(receipt.dig(:receipt, :result_assignments, 0)).to include(
-        scope_ref: 'local-verification-scope', operation_id: 'measure-local', input_ref: 'measure-input-local',
-        verification_ref: 'verification-report-local', verification_digest: result[:verification_digest]
-      )
+      expect(receipt.dig(:receipt, :result_assignments)).to eq([])
       expect(Legion::JSON.dump(receipt[:receipt])).not_to include(report)
 
       other_owner = verification_context.merge(principal_id: 'process-owner-b')

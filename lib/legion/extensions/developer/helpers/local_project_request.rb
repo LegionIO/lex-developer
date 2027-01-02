@@ -257,7 +257,8 @@ module Legion
                 owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], reference: reference, digest: digest, role: role
               )
               { success: true, material: material[:material], reference: material[:reference], digest: material[:digest],
-byte_length: material[:byte_length] }.merge(initial_material_source(row: row, reference: reference, role: role))
+byte_length: material[:byte_length] }.merge(initial_material_source(row: row, reference: reference, role: role,
+                                                                    material_digest: material[:digest], byte_length: material[:byte_length]))
             end
           end
 
@@ -617,6 +618,7 @@ byte_length: material[:byte_length] }.merge(initial_material_source(row: row, re
                    when 'verify' then %i[verification_ref verification_digest]
                    when 'measure' then %i[measurement_ref measurement_digest]
                    when 'grade' then %i[assessment_ref assessment_digest]
+                   when 'freeze_checks' then %i[evaluator_ref evaluator_digest]
                    when 'observe' then %i[observation_ref observation_digest]
                    else reject!(reason: :invalid_manifest)
                    end

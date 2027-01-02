@@ -8,6 +8,8 @@
 - Expose immutable terminal result and optional independent assessment evidence through the read-only RequestStatus helper used by Requests.status, refusing mismatched effect, assignment, or material lineage.
 
 ### Fixed
+- Bind the genuine sealed LOCAL freeze successor to its actual outer evaluator material reference/digest.
+- Make approved LOCAL suite verification execute the native synchronous producer in its own job; supplied report data cannot establish execution, and replay requires the original durable producer marker.
 - Recover exact archived owner invocations through explicit immutable origin references without current-graph substitution or new sends, and commit a newly recorded revision's initial input using its actual origin.
 - Preserve genuine measured Results outcomes and original Factory producer effects without requiring or inventing a construction candidate.
 - Commit replay-stable Observation and Verification successor inputs only through declared custody and native Tasker proof, preserving actual policy and evaluator commitments.

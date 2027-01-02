@@ -228,7 +228,8 @@ module Legion
                                               reference: reference, role: role, task_context: task_context)
               end
               material = material_record(row: row, reference: reference, digest: digest, role: role, task_context: task_context)
-              source = initial_material_source(row: row, reference: reference, role: role)
+              source = initial_material_source(row: row, reference: reference, role: role,
+                                               material_digest: material[:digest], byte_length: material[:byte_length])
               return { success: true, material: material[:material], reference: reference, digest: digest }.merge(source) unless digest.nil?
 
               reject!(reason: :invalid_manifest) unless material[:byte_length] <= slot[:max_bytes]

@@ -549,3 +549,22 @@ No execution receipt is created by this static adaptation. Observation can consu
 that exact implementation through its declared material reference and public input.
 Independently assessed construction first verifies the actual sealed evaluator and
 keeps its exact expected/control/verifier material references out of authoring inputs.
+
+Selected suite verification requires Exec 0.1.29's existing synchronous
+`ProjectVerification#produce` helper. The original immutable verify assignment carries
+`project_root` (the explicitly approved canonical local workspace) and the existing
+nine-key `verification_binding` with reviewed complete source/check bytes. Workspace
+placement does not erase or manufacture a workload tenant. `Verification.record`
+executes that helper in its actual current native job, preserves actual ordered child
+execution references, and commits the report through the ordinary material owner.
+Legacy `producer_result` remains accepted as input but cannot establish execution.
+Missing eligible source is a clean refusal. The actual source marker is saved in the
+existing effect transition before report publication; incomplete recovery never
+relaunches checks, and historical receipts without that source remain unverified.
+`RecordedMaterial.read` also exposes exact `material_bytes` alongside its decoded artifact.
+
+The current native LLM audit proves exact captured Canonical fields and selected
+callable return, while submission/conformance and remote consumption remain unknown.
+Matching source ranges therefore remain an inspectable unknown observation, with no
+fresh-use credit. Cache replay never establishes fresh context consumption. Ordinary
+authoring remains available while stronger evidence is absent.

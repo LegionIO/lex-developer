@@ -23,4 +23,41 @@ RSpec.describe Legion::Extensions::Developer::Runners::Verification do
 
     expect(described_class.record(**arguments)).to eq(success: true, status: 'task.completed')
   end
+  context 'without an original approved workspace source' do
+    let(:owner) { Legion::Extensions::Developer::Helpers::LocalProjectRequest }
+    let(:context) do
+      { task_id: 81, function_id: 19, principal_id: 'process-owner-a', principal_type: :human,
+        principal_source: :process, operation_owner: :process }
+    end
+    let(:slot) { { reference: 'verification-1', role: 'project_verification', max_bytes: 65_536, expected_absence: true } }
+    let(:assignment) { { action: 'verify', destination: { function_id: 19 }, outputs: { project_verification: slot } } }
+
+    around do |example|
+      previous = Thread.current[:legion_context]
+      Thread.current[:legion_context] = context
+      example.run
+    ensure
+      Thread.current[:legion_context] = previous
+    end
+
+    before do
+      allow(Legion::Extensions::Developer).to receive(:build_enabled?).and_return(true)
+      allow(owner).to receive(:resolve_assignment).and_return(success: true, assignment: assignment)
+      allow(owner).to receive(:effect).and_return(success: true, state: :absent)
+      expect(owner).not_to receive(:commit_effect)
+      expect(Legion::Extensions::Exec::Helpers::ProjectVerification).not_to receive(:new)
+    end
+
+    it 'does not qualify a caller-supplied report or launch any checks' do
+      expect(described_class.record(**arguments)).to include(success: false, status: 'task.skipped', reason: :verification_workspace_unavailable)
+    end
+
+    it 'retains an old receipt but cannot promote missing producer source on replay' do
+      receipt = { reference: 'old-effect', digest: 'c' * 64,
+                  payload: { observed_result: { success: true, reference: slot[:reference], digest: 'd' * 64, byte_length: 10 } } }
+      allow(owner).to receive(:effect).and_return(success: true, state: :completed, receipt: receipt)
+
+      expect(described_class.record(**arguments)).to include(success: false, reason: :verification_producer_unverified, effect: receipt)
+    end
+  end
 end

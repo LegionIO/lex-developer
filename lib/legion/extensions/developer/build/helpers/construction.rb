@@ -217,9 +217,11 @@ module Legion
             end
 
             def commit_consumed_context(**)
-              return unless @consumed_context.is_a?(Hash) && @consumed_context[:state] == :consumed
+              return unless @consumed_context.is_a?(Hash) && Array(@consumed_context[:items]).any?
 
               slot = @assignment.dig(:outputs, :consumed_context)
+              return if slot.nil? && @consumed_context[:state] != :consumed
+
               @owner.reject!(reason: :consumed_context_contract_unavailable) unless slot.is_a?(Hash) && slot[:role] == 'consumed_context' &&
                                                                                     slot[:expected_absence] == true
               document = {
@@ -227,7 +229,7 @@ module Legion
                 request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref],
                 operation_id: @arguments[:operation_id], consumption: @consumed_context
               }
-              bytes = Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: document)
+              bytes = json_dump(document)
               committed = @owner.commit_material(
                 scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'consumed_context', bytes: bytes,
                 expected_absence: slot[:expected_absence], task_context: @task_context

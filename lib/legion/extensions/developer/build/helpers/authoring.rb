@@ -51,7 +51,9 @@ module Legion
               when 'callable_completed'
                 matched = match_effective_input(attempt: attempt, offered: offered)
                 if matched
-                  baseline.merge(state: :consumed, request_id: request_id, offered: offered[:offered], effective_input: matched)
+                  baseline.merge(state: :unknown, reason: :submission_conformance_unavailable, request_id: request_id,
+                                 offered: offered[:offered], effective_input: matched,
+                                 transport_submission: attempt[:transport_submission], provider_consumption: attempt[:provider_consumption])
                 else
                   unknown_consumption(baseline: baseline, offered: offered, reason: :offered_context_not_located)
                 end
@@ -90,7 +92,8 @@ module Legion
             end
 
             def valid_effective_field?(field:, text:, **)
-              text.is_a?(String) && text.valid_encoding? && field[:bytes] == text.bytesize &&
+              text.is_a?(String) && text.valid_encoding? && text.encoding == Encoding::UTF_8 &&
+                field[:encoding] == text.encoding.name && field[:bytes] == text.bytesize &&
                 field[:sha256] == Digest::SHA256.hexdigest(text)
             end
 
