@@ -289,7 +289,7 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       end
       expect(frozen).to include(success: true, entry_binding: binding)
       expect(prepared).to include(
-        success: true, invocation_ref: saved[:invocation_ref], request_kind: 'construct', tenant_id: nil,
+        success: true, root_function_id: 17, invocation_ref: saved[:invocation_ref], request_kind: 'construct', tenant_id: nil,
         idempotency_key: match(/\A[0-9a-f]{64}\z/)
       )
       expect(resolved).to include(

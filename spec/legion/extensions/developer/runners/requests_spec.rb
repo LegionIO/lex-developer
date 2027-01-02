@@ -223,6 +223,33 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
       expect(result).to include(success: false, status: 'task.skipped', reason: :origin_unavailable)
     end
 
+    it 'holds when an otherwise-successful Host preflight omits its required root function receipt' do
+      local_owner = double('local project request owner')
+      local_context = context.except(:tenant_id).merge(
+        principal_id: 'process-owner-a', principal_type: :human, principal_source: :process, operation_owner: :process
+      )
+      recorded = admitted.merge(invocation_ref: 12, invocation_digest: 'd' * 64)
+      incomplete = {
+        success: true, tenant_id: nil, idempotency_key: 'e' * 64,
+        entry_binding: { chain_id: 5, chain_name: 'developer.construct.v1', scope_kind: 'project' }
+      }
+      allow(described_class).to receive(:task_context).and_return(local_context)
+      allow(described_class).to receive(:owner).with(task_context: local_context).and_return(local_owner)
+      allow(described_class).to receive(:local_owner?).with(owner: local_owner).and_return(true)
+      allow(described_class).to receive(:local_bound_operation?).with(task_context: local_context).and_return(false)
+      allow(local_owner).to receive(:declared_initial_assignment).and_return(success: true)
+      allow(local_owner).to receive(:record_request).and_return(recorded)
+      allow(local_owner).to receive(:commit_initial_assignment).and_return(assignment)
+      allow(local_owner).to receive(:initial_assignment).and_return(assignment)
+      allow(described_class).to receive(:prepare_admitted_local_root).and_return(incomplete)
+      expect(local_owner).not_to receive(:freeze_origin)
+      expect(described_class).not_to receive(:submit_admitted_local_root)
+
+      result = described_class.submit(project_ref: 'project-1', request_ref: 'request-1', request: request)
+
+      expect(result).to include(success: false, status: 'task.skipped', reason: :workflow_unavailable)
+    end
+
     it 'holds after an association failure instead of submitting a root' do
       local_owner = double('local project request owner')
       local_context = context.except(:tenant_id).merge(

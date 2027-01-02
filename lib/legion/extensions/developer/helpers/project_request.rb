@@ -540,7 +540,7 @@ module Legion
               request_revision: origin_value(row: row, key: :revision), request_kind: request_kind
             }
             {
-              success: true, invocation_ref: invocation_ref, invocation_digest: invocation_digest,
+              success: true, root_function_id: function_id, invocation_ref: invocation_ref, invocation_digest: invocation_digest,
               scope_ref: origin_value(row: row, key: :scope_ref), tenant_id: origin_value(row: row, key: :tenant_id),
               request_revision: origin_value(row: row, key: :revision), request_digest: invocation_digest, request_kind: request_kind.to_s,
               idempotency_key: stable_origin_key(origin: origin_identity)
