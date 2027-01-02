@@ -22,6 +22,17 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
   end
 
   describe '.submit' do
+    it 'declares optional project-chain admission while preserving unbound submission' do
+      binding = described_class.definition_for(:submit).fetch(:entry_binding)
+
+      expect(binding).to include(
+        required: false, scope_kind: :project, selector: :request_kind,
+        chains: { construct: 'developer.construct.v1', consume: 'developer.consume.v1', consequence: 'developer.consequence.v1' },
+        origin_resolver: Legion::Extensions::Developer::Helpers::ProjectRequest
+      )
+      expect(described_class.definition_for(:submit).dig(:outputs, :construction_policy)).to eq(type: :string, nullable: true)
+    end
+
     it 'records declared custody and reports standalone admission without an effect or child' do
       expect(owner).to receive(:declared_initial_assignment).with(project_ref: 'project-1', request_ref: 'request-1', request: request,
                                                                   task_context: context).and_return(success: true)
@@ -98,6 +109,17 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
       expect(result[:next]).to eq(scope_ref: 'scope-1', operation_id: 'construct-1', input_ref: 'construct-input-1', input_digest: 'b' * 64)
     end
 
+    it 'returns only the immutable construction policy projected by the committed assignment' do
+      policy_assignment = assignment.merge(construction_policy: 'artifact_only')
+      allow(owner).to receive(:resolve_request).and_return(admitted)
+      allow(owner).to receive(:initial_assignment).and_return(policy_assignment)
+
+      result = described_class.submit(project_ref: 'project-1', request_ref: 'request-1')
+
+      expect(result).to include(construction_policy: 'artifact_only')
+      expect(result).not_to include(construction_policy: 'independently_assessed')
+    end
+
     it 'keeps trusted local custody out of Tasker even when its initial assignment is valid' do
       local_owner = double('local project request owner')
       local_context = context.except(:tenant_id).merge(principal_id: 'process-owner-a', principal_type: :human,
@@ -113,6 +135,31 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
       result = described_class.submit(project_ref: 'project-1', request_ref: 'request-1')
 
       expect(result).to eq(admitted.merge(status: 'task.completed', outcome: :admitted, task_id: 81))
+    end
+
+    it 'returns a next input for a Host-validated bound LOCAL operation only after Tasker proof' do
+      local_owner = double('local project request owner')
+      binding = {
+        chain_id: 5, chain_name: 'developer.construct.v1', root_function_id: 19, scope_kind: 'project', scope_ref: 'scope-1',
+        tenant_id: nil, graph_revision: 'c' * 64, invocation_ref: 12, invocation_digest: 'd' * 64,
+        request_revision: 1, request_digest: 'a' * 64, request_kind: 'construct'
+      }
+      local_context = context.except(:tenant_id).merge(
+        principal_id: 'process-owner-a', principal_type: :human, principal_source: :process, operation_owner: :process,
+        local_operation: true, chain_id: 5, parent_id: 81, master_id: 81, relationship_id: 7, entry_binding: binding
+      )
+      next_input = assignment.slice(:scope_ref, :operation_id, :input_ref, :input_digest)
+      allow(described_class).to receive(:task_context).and_return(local_context)
+      allow(described_class).to receive(:owner).with(task_context: local_context).and_return(local_owner)
+      allow(described_class).to receive(:local_owner?).with(owner: local_owner).and_return(true)
+      allow(described_class).to receive(:local_bound_operation?).with(task_context: local_context).and_return(true)
+      allow(local_owner).to receive(:resolve_request).and_return(admitted)
+      allow(local_owner).to receive(:initial_assignment).and_return(assignment)
+      expect(described_class).to receive(:native_next).with(assignment: assignment, task_context: local_context).and_return(next_input)
+
+      result = described_class.submit(project_ref: 'project-1', request_ref: 'request-1')
+
+      expect(result[:next]).to eq(next_input)
     end
 
     it 'routes an untenantized request to the local guard and refuses an absent owner identity' do

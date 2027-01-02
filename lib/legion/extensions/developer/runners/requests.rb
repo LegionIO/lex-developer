@@ -23,7 +23,13 @@ module Legion
                          success: { type: :boolean }, status: { type: :string }, outcome: { type: :string },
                          project_ref: { type: :string }, request_ref: { type: :string }, request_revision: { type: :integer, nullable: true },
                          request_digest: { type: :string, nullable: true }, scope_ref: { type: :string, nullable: true },
+                         construction_policy: { type: :string, nullable: true },
                          task_id: { type: :integer, nullable: true }, next: { type: :hash, nullable: true }, reason: { type: :string, nullable: true }
+                       },
+                       entry_binding: {
+                         required: false, scope_kind: :project, selector: :request_kind,
+                         chains: { construct: 'developer.construct.v1', consume: 'developer.consume.v1', consequence: 'developer.consequence.v1' },
+                         origin_resolver: Legion::Extensions::Developer::Helpers::ProjectRequest
                        },
                        remote_invocable: true, mcp_exposed: false, idempotent: true
 
@@ -144,8 +150,13 @@ module Legion
           def admitted_result(admitted:, assignment:, task_context:, local:, **)
             result = admitted.slice(:project_ref, :request_ref, :request_revision, :request_digest, :scope_ref)
                              .merge(success: true, status: 'task.completed', outcome: :admitted, task_id: task_context[:task_id])
-            next_input = native_next(assignment: assignment, task_context: task_context) unless local
+            result[:construction_policy] = assignment[:construction_policy] if assignment[:construction_policy]
+            next_input = native_next(assignment: assignment, task_context: task_context) if !local || local_bound_operation?(task_context: task_context)
             next_input ? result.merge(next: next_input) : result
+          end
+
+          def local_bound_operation?(task_context:, **)
+            Legion::Extensions::Developer::Helpers::LocalProjectRequest.bound_local_operation?(task_context: task_context)
           end
 
           def native_next(assignment:, task_context:, **)

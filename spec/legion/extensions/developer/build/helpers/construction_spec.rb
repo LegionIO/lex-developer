@@ -70,7 +70,8 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Construction do
     result = described_class.new(**arguments, proposal: proposal).construct
 
     expect(result).to include(success: true, status: 'task.completed', outcome: :constructed,
-                              candidate_ref: 'candidate-1', candidate_digest: acknowledgement[:digest], effect: receipt)
+                              candidate_ref: 'candidate-1', candidate_digest: acknowledgement[:digest], effect: receipt,
+                              construction_policy: 'artifact_only')
     expect(result).not_to have_key(:next)
   end
 

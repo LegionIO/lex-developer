@@ -29,7 +29,22 @@ module Legion
 
           def local_candidate?(task_context: nil, context: nil, **)
             context ||= operation_context(task_context: task_context)
-            context[:tenant_id].nil? && no_fleet_handoff?(context: context)
+            context[:tenant_id].nil? && local_execution_context?(context: context)
+          rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e
+            handle_exception(e, level: :debug, operation: :local_project_scope)
+            false
+          end
+
+          # `local_operation` enters this context only after Host reopens and
+          # validates a persisted local root or relationship child. It is not
+          # accepted from an API body, header, or runner argument. A plain
+          # tenantless context remains standalone; a lineage-bearing context
+          # must satisfy this complete saved-binding shape.
+          def bound_local_operation?(task_context: nil, context: nil, **)
+            context ||= operation_context(task_context: task_context)
+            binding = context[:entry_binding]
+            context[:tenant_id].nil? && context[:local_operation] == true && binding.is_a?(Hash) &&
+              valid_bound_local_binding?(binding: binding, context: context) && valid_local_lineage?(context: context)
           rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e
             handle_exception(e, level: :debug, operation: :local_project_scope)
             false
@@ -73,6 +88,42 @@ module Legion
               row = Legion::Data::Model::Local::Developer::Request.resolve_record(owner_key: owner_key, project_ref: project_ref,
                                                                                   request_ref: request_ref)
               local_projection(row: row)
+            end
+          end
+
+          # A trusted owner records this association before asking Host/Tasker
+          # to persist a bound LOCAL root. Public local_operation requests do
+          # not pass any of these fields.
+          def freeze_origin(invocation_ref:, invocation_digest:, function_id:, args:, idempotency_key:, entry_binding:, task_context: nil, **)
+            local_custody(task_context: task_context) do |owner_key|
+              row = Legion::Data::Model::Local::Developer::Request.reopen(
+                owner_key: owner_key, invocation_ref: invocation_ref, invocation_digest: invocation_digest
+              )
+              association = Legion::Extensions::Developer::Helpers::ProjectRequest.origin_association_document(
+                row: row, function_id: function_id, args: args, idempotency_key: idempotency_key, entry_binding: entry_binding
+              )
+              stored = Legion::Data::Model::Local::Developer::Request.freeze_invocation_association(
+                owner_key: owner_key, invocation_ref: invocation_ref, invocation_digest: invocation_digest, association: association
+              )
+              Legion::Extensions::Developer::Helpers::ProjectRequest.origin_receipt(row: stored, association: association)
+            end
+          end
+
+          def resolve_origin(function_id:, args:, origin:, task_context: nil, **)
+            local_custody(task_context: task_context) do |owner_key|
+              invocation_ref, invocation_digest = Legion::Extensions::Developer::Helpers::ProjectRequest.origin_references(origin: origin)
+              row = Legion::Data::Model::Local::Developer::Request.reopen(
+                owner_key: owner_key, invocation_ref: invocation_ref, invocation_digest: invocation_digest
+              )
+              association = Legion::Data::Model::Local::Developer::Request.read_invocation_association(
+                owner_key: owner_key, invocation_ref: invocation_ref, invocation_digest: invocation_digest
+              )
+              reject!(reason: :origin_unavailable) unless association
+              association = Legion::Extensions::Developer::Helpers::ProjectRequest.validated_origin_association(
+                row: row, association: association, function_id: function_id, args: args
+              )
+
+              Legion::Extensions::Developer::Helpers::ProjectRequest.origin_resolution(row: row, association: association)
             end
           end
 
@@ -278,8 +329,10 @@ module Legion
               )
               reject!(reason: committed[:reason]) unless committed[:success]
 
-              committed.slice(:reference, :digest).merge(scope_ref: scope_ref, operation_id: assignment[:assignment][:next_stage],
-                                                         input_ref: committed[:reference], input_digest: committed[:digest])
+              committed.slice(:reference, :digest).merge(
+                success: true, scope_ref: scope_ref, operation_id: assignment[:assignment][:next_stage],
+                input_ref: committed[:reference], input_digest: committed[:digest]
+              )
             end
           end
 
@@ -290,7 +343,7 @@ module Legion
             reject!(reason: :local_custody_unavailable) unless Legion::Data::Model::Local::Developer::Request.available?
 
             context = operation_context(task_context: task_context)
-            reject!(reason: :local_fleet_handoff_forbidden) unless no_fleet_handoff?(context: context)
+            reject!(reason: :local_fleet_handoff_forbidden) unless local_execution_context?(context: context)
             owner = local_owner(context: context)
             reject!(reason: :owner_scope_unavailable) unless owner
             yield(owner_key(owner: owner))
@@ -335,6 +388,26 @@ module Legion
           def no_fleet_handoff?(context:, **)
             context[:tenant_id].nil? && context[:entry_binding].nil? && context[:relationship_id].nil? && context[:chain_id].nil? &&
               context[:parent_id].nil? && context[:master_id].nil?
+          end
+
+          def local_execution_context?(context:, **)
+            no_fleet_handoff?(context: context) || bound_local_operation?(context: context)
+          end
+
+          def valid_bound_local_binding?(binding:, context:, **)
+            required_identifiers = %i[chain_name scope_kind scope_ref request_kind]
+            required_digests = %i[graph_revision invocation_digest request_digest]
+            binding[:chain_id].is_a?(Integer) && binding[:chain_id].positive? && binding[:chain_id] == context[:chain_id] &&
+              binding[:root_function_id].is_a?(Integer) && binding[:root_function_id].positive? &&
+              binding[:invocation_ref].is_a?(Integer) && binding[:invocation_ref].positive? &&
+              binding[:request_revision].is_a?(Integer) && binding[:request_revision].positive? &&
+              required_identifiers.all? { |key| valid_identifier?(value: binding[key]) } &&
+              required_digests.all? { |key| digest?(value: binding[key]) }
+          end
+
+          def valid_local_lineage?(context:, **)
+            lineage = context.values_at(:parent_id, :master_id, :relationship_id)
+            lineage.all?(&:nil?) || lineage.all? { |value| value.is_a?(Integer) && value.positive? }
           end
 
           def owner_key(owner:, **)
@@ -418,7 +491,12 @@ module Legion
             material.slice(:id, :reference, :digest, :byte_length).merge(
               scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_ref: material[:reference],
               input_digest: material[:digest]
-            ).merge(assignment.slice(:candidate_ref, :candidate_digest, :predecessor_effect_ref, :predecessor_effect_digest))
+            ).merge(
+              assignment.slice(
+                :candidate_ref, :candidate_digest, :predecessor_effect_ref, :predecessor_effect_digest,
+                :verification_ref, :verification_digest
+              )
+            )
           end
 
           def verification_material_receipts(row:, owner_key:, **)

@@ -65,6 +65,10 @@ RSpec.describe Legion::Extensions::Developer::Helpers::ProjectRequest do
     run_native_custody_scenario(description: 'rejects ineligible or stale material recovery intents')
   end
 
+  it 'persists one exact native origin association across owner resolution' do
+    run_native_custody_scenario(description: 'persists one exact native origin association across owner resolution')
+  end
+
   def run_native_custody_scenario(description:, directory: nil, mode: 'infra', **)
     return execute_native_custody_scenario(description: description, directory: directory, mode: mode) if directory
 

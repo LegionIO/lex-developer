@@ -2,6 +2,7 @@
 
 require 'legion/extensions/developer/helpers/project_schema'
 require 'legion/extensions/developer/helpers/verification_handoff'
+require 'legion/tenant_context'
 
 module Legion
   module Extensions
@@ -11,6 +12,13 @@ module Legion
           include Legion::Extensions::Helpers::Lex
           include Legion::Extensions::Developer::Helpers::ProjectSchema
           extend self
+
+          ORIGIN_SCHEMA = 1
+          REQUEST_KIND_CHAINS = {
+            construct:   'developer.construct.v1',
+            consume:     'developer.consume.v1',
+            consequence: 'developer.consequence.v1'
+          }.freeze
 
           def record_request(project_ref:, request_ref:, revision:, request:, expected_revision:, task_context: nil, initial_materials: [], **)
             custody(task_context: task_context) do
@@ -51,6 +59,47 @@ module Legion
               row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.resolve_record(project_ref: project_ref, request_ref: request_ref,
                                                                                                 task_context: task_context)
               request_projection(row: row)
+            end
+          end
+
+          # The owner freezes this exact association after it has recorded the
+          # immutable request and obtained the active graph commitment. It is
+          # intentionally not an API task argument or a later graph lookup.
+          def freeze_origin(invocation_ref:, invocation_digest:, function_id:, args:, idempotency_key:, entry_binding:, task_context: nil, **)
+            custody(task_context: task_context) do
+              row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.reopen(
+                invocation_ref: invocation_ref, invocation_digest: invocation_digest, task_context: task_context
+              )
+              association = origin_association_document(
+                row: row, function_id: function_id, args: args, idempotency_key: idempotency_key, entry_binding: entry_binding
+              )
+              stored = Legion::Extensions::Developer::Data::Model::DeveloperRequest.freeze_invocation_association(
+                invocation_ref: invocation_ref, invocation_digest: invocation_digest, association: association, task_context: task_context
+              )
+              origin_receipt(row: stored, association: association)
+            end
+          end
+
+          # Host calls this fixed owner resolver only from its owner admission
+          # boundary. It reopens the original immutable row and returns the
+          # saved commitments; it never selects a current revision or graph.
+          def resolve_origin(function_id:, args:, origin:, task_context: nil, **)
+            if local_origin_context?(task_context: task_context)
+              return local_origin_resolution(function_id: function_id, args: args, origin: origin,
+                                             task_context: task_context)
+            end
+
+            context = task_context || { tenant_id: Legion::TenantContext.current }
+            custody(task_context: context) do
+              invocation_ref, invocation_digest = origin_references(origin: origin)
+              row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.reopen(
+                invocation_ref: invocation_ref, invocation_digest: invocation_digest, task_context: context
+              )
+              association = Legion::Extensions::Developer::Data::Model::DeveloperRequest.invocation_association(row: row)
+              reject!(reason: :origin_unavailable) unless association
+              association = validated_origin_association(row: row, association: association, function_id: function_id, args: args)
+
+              origin_resolution(row: row, association: association)
             end
           end
 
@@ -237,8 +286,10 @@ module Legion
               )
               reject!(reason: committed[:reason]) unless committed[:success]
 
-              committed.slice(:reference, :digest).merge(scope_ref: scope_ref, operation_id: assignment[:assignment][:next_stage],
-                                                         input_ref: committed[:reference], input_digest: committed[:digest])
+              committed.slice(:reference, :digest).merge(
+                success: true, scope_ref: scope_ref, operation_id: assignment[:assignment][:next_stage],
+                input_ref: committed[:reference], input_digest: committed[:digest]
+              )
             end
           end
 
@@ -265,10 +316,12 @@ module Legion
             validate_assignment(value: assignment, row: row, operation_id: operation_id, operation: operation)
             reject!(reason: :initial_assignment_unavailable) if assignment.key?(:predecessor_effect_ref) || assignment.key?(:predecessor_effect_digest)
             reject!(reason: :digest_mismatch) unless bytes(value: assignment).b == material[:material].b
-            {
+            result = {
               success: true, scope_ref: row[:scope_ref], operation_id: operation_id, input_ref: material[:reference],
               input_digest: material[:digest], action: operation[:action], destination: operation[:destination]
             }
+            result[:construction_policy] = assignment[:construction_policy] if assignment.key?(:construction_policy)
+            result
           end
 
           def initial_assignment_declaration(request:, **)
@@ -394,6 +447,115 @@ module Legion
           def request_projection(row:, **)
             { success: true, project_ref: row[:project_ref], request_ref: row[:request_ref], request_revision: row[:revision],
               request_digest: row[:request_digest], scope_ref: row[:scope_ref], request: row[:request] }
+          end
+
+          def origin_association_document(row:, function_id:, args:, idempotency_key:, entry_binding:, **)
+            request = origin_request(row: row)
+            request_kind = request[:request_kind]&.to_sym
+            chain_name = REQUEST_KIND_CHAINS[request_kind]
+            reject!(reason: :invalid_manifest) unless chain_name
+            reject!(reason: :invalid_manifest) unless function_id.is_a?(Integer) && function_id.positive?
+            reject!(reason: :invalid_manifest) unless origin_args?(args: args, row: row)
+            identifier(value: idempotency_key)
+            reject!(reason: :invalid_manifest) unless valid_origin_binding?(binding: entry_binding, row: row, function_id: function_id,
+                                                                            request_kind: request_kind, chain_name: chain_name)
+
+            { schema: ORIGIN_SCHEMA, function_id: function_id, args: args, idempotency_key: idempotency_key, entry_binding: entry_binding }
+          end
+
+          def validated_origin_association(row:, association:, function_id:, args:, **)
+            reject!(reason: :origin_conflict) unless association.is_a?(Hash) && association[:schema] == ORIGIN_SCHEMA
+            document = origin_association_document(
+              row: row, function_id: association[:function_id], args: association[:args], idempotency_key: association[:idempotency_key],
+              entry_binding: association[:entry_binding]
+            )
+            reject!(reason: :origin_conflict) unless bytes(value: document).b == bytes(value: association).b
+            reject!(reason: :origin_conflict) unless document[:function_id] == function_id && document[:args] == args
+
+            document
+          end
+
+          def origin_references(origin:, **)
+            reject!(reason: :origin_unavailable) unless origin.is_a?(Hash) && origin.keys.all?(Symbol) &&
+                                                        origin.keys.sort == %i[invocation_digest invocation_ref]
+            invocation_ref, invocation_digest = origin.values_at(:invocation_ref, :invocation_digest)
+            reject!(reason: :origin_unavailable) unless invocation_ref.is_a?(Integer) && invocation_ref.positive? && digest?(value: invocation_digest)
+
+            [invocation_ref, invocation_digest]
+          end
+
+          def local_origin_context?(task_context:, **)
+            return false unless task_context.is_a?(Hash) && defined?(Legion::Extensions::Developer::Helpers::LocalProjectRequest)
+
+            Legion::Extensions::Developer::Helpers::LocalProjectRequest.local_candidate?(task_context: task_context)
+          end
+
+          def local_origin_resolution(function_id:, args:, origin:, task_context:, **)
+            Legion::Extensions::Developer::Helpers::LocalProjectRequest.resolve_origin(
+              function_id: function_id, args: args, origin: origin, task_context: task_context
+            )
+          end
+
+          def origin_args?(args:, row:, **)
+            args.is_a?(Hash) && args.keys.sort == %i[project_ref request_ref] &&
+              args[:project_ref] == origin_value(row: row, key: :project_ref) && args[:request_ref] == origin_value(row: row, key: :request_ref)
+          end
+
+          def valid_origin_binding?(binding:, row:, function_id:, request_kind:, chain_name:, **)
+            valid_origin_binding_shape?(binding: binding) &&
+              valid_origin_binding_identity?(binding: binding, row: row, function_id: function_id, request_kind: request_kind, chain_name: chain_name) &&
+              valid_origin_binding_digests?(binding: binding, row: row)
+          end
+
+          def valid_origin_binding_shape?(binding:, **)
+            binding.is_a?(Hash) && binding.keys.all?(Symbol) &&
+              binding.values.all? { |value| value.nil? || value.is_a?(String) || value.is_a?(Integer) || value == true || value == false }
+          end
+
+          def valid_origin_binding_identity?(binding:, row:, function_id:, request_kind:, chain_name:, **)
+            binding[:chain_id].is_a?(Integer) && binding[:chain_id].positive? && binding[:chain_name] == chain_name &&
+              binding[:root_function_id] == function_id && binding[:scope_kind] == 'project' &&
+              binding[:scope_ref] == origin_value(row: row, key: :scope_ref) &&
+              binding[:tenant_id] == origin_value(row: row, key: :tenant_id) &&
+              binding[:request_revision] == origin_value(row: row, key: :revision) && binding[:request_kind] == request_kind.to_s &&
+              binding[:invocation_ref] == origin_id(row: row)
+          end
+
+          def valid_origin_binding_digests?(binding:, row:, **)
+            request_digest = origin_value(row: row, key: :request_digest)
+            binding[:request_digest] == request_digest && binding[:invocation_digest] == request_digest &&
+              digest?(value: binding[:graph_revision])
+          end
+
+          def origin_request(row:, **)
+            row.is_a?(Hash) ? row.fetch(:request) : row.request
+          end
+
+          def origin_value(row:, key:, **)
+            row[key]
+          end
+
+          def origin_id(row:, **)
+            row.is_a?(Hash) ? row.fetch(:id) : row.id
+          end
+
+          def origin_receipt(row:, association:, **)
+            {
+              success: true, invocation_ref: origin_id(row: row), invocation_digest: origin_value(row: row, key: :request_digest),
+              function_id: association[:function_id],
+              args: association[:args], idempotency_key: association[:idempotency_key], entry_binding: association[:entry_binding]
+            }
+          end
+
+          def origin_resolution(row:, association:, **)
+            binding = association.fetch(:entry_binding)
+            {
+              success: true, invocation_ref: origin_id(row: row), invocation_digest: origin_value(row: row, key: :request_digest),
+              root_function_id: association[:function_id],
+              chain_id: binding[:chain_id], graph_revision: binding[:graph_revision], scope_ref: binding[:scope_ref], tenant_id: binding[:tenant_id],
+              idempotency_key: association[:idempotency_key], request_revision: binding[:request_revision],
+              request_digest: binding[:request_digest], request_kind: binding[:request_kind]
+            }
           end
 
           def effect_projection(record:, **)

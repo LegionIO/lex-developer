@@ -70,6 +70,44 @@ module Legion
                 snapshot(row: row)
               end
 
+              def freeze_invocation_association(owner_key:, invocation_ref:, invocation_digest:, association:, **)
+                row = on.first(id: invocation_ref, owner_key: owner_key)
+                reject!(reason: :unavailable_material) unless row
+                request(row: row)
+                reject!(reason: :digest_mismatch) unless row[:request_digest] == invocation_digest
+
+                encoded = bytes(value: association)
+                stored = invocation_association(row: row)
+                return snapshot(row: row) if stored && bytes(value: stored).b == encoded.b
+
+                changed = on.where(id: row[:id], owner_key: owner_key, invocation_association: nil)
+                            .update(invocation_association: Sequel.blob(encoded))
+                winner = on.first(id: row[:id], owner_key: owner_key)
+                reject!(reason: :request_conflict) unless winner && changed.between?(0, 1)
+                reject!(reason: :request_conflict) unless bytes(value: invocation_association(row: winner)).b == encoded.b
+
+                snapshot(row: winner)
+              end
+
+              def invocation_association(row:, **)
+                encoded = row[:invocation_association]
+                return if encoded.nil?
+
+                value = json_load(encoded.to_s.b)
+                reject!(reason: :request_conflict) unless bytes(value: value).b == encoded.to_s.b
+
+                value
+              end
+
+              def read_invocation_association(owner_key:, invocation_ref:, invocation_digest:, **)
+                row = on.first(id: invocation_ref, owner_key: owner_key)
+                reject!(reason: :unavailable_material) unless row
+                request(row: row)
+                reject!(reason: :digest_mismatch) unless row[:request_digest] == invocation_digest
+
+                invocation_association(row: row)
+              end
+
               def request(row:, **)
                 encoded = row[:request_bytes].to_s.b
                 reject!(reason: :digest_mismatch) unless digest(bytes: encoded) == row[:request_digest]

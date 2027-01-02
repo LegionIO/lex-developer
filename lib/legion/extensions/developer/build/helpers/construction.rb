@@ -281,6 +281,7 @@ module Legion
               result = @arguments.merge(success: true, status: 'task.completed', outcome: :constructed,
                                         candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest], effect: @prior[:receipt],
                                         affected_paths: candidate[:affected_paths]).merge(terminal_selection_projection(selection: selection))
+              result[:construction_policy] = @assignment[:construction_policy] if @assignment[:construction_policy]
               result.merge!(consumed_context_projection) if @consumed_context_receipt
               result
             end
@@ -301,7 +302,7 @@ module Legion
             end
 
             def commit_next(acknowledgement:, selection:, **)
-              return commit_local_result_input(acknowledgement: acknowledgement, selection: selection) if local_owner?
+              return commit_local_result_input(acknowledgement: acknowledgement, selection: selection) if local_owner? && !bound_local_operation?
               return selection if selection&.key?(:reason)
 
               stage = selection ? selection.dig(:selection, :next_stage) : @assignment[:next_stage]
@@ -396,6 +397,10 @@ module Legion
 
             def local_owner?(**)
               @owner.equal?(Legion::Extensions::Developer::Helpers::LocalProjectRequest)
+            end
+
+            def bound_local_operation?(**)
+              Legion::Extensions::Developer::Helpers::LocalProjectRequest.bound_local_operation?(task_context: @task_context)
             end
           end
         end

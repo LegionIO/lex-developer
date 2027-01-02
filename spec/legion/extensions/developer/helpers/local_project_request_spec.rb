@@ -31,7 +31,12 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
     Dir.mktmpdir('developer-local-custody-') do |directory|
       @database_path = File.join(directory, 'developer-local.sqlite3')
       Legion::Settings.with_overlay(
-        extensions: { developer: { custody: { enabled: false, local_enabled: true, max_material_bytes: 1_048_576, max_manifest_entries: 1024 } } }
+        extensions: {
+          developer: {
+            custody: { enabled: false, local_enabled: true, max_material_bytes: 1_048_576, max_manifest_entries: 1024 },
+            build:   { enabled: true, service_enabled: true }
+          }
+        }
       ) do
         Legion::Data::Local.setup(database: @database_path)
         example.run
@@ -39,6 +44,14 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
         Legion::Data::Local.shutdown
       end
     end
+  end
+
+  def with_task_context(value)
+    previous = Thread.current[:legion_context]
+    Thread.current[:legion_context] = value
+    yield
+  ensure
+    Thread.current[:legion_context] = previous
   end
 
   describe 'local owner custody' do
@@ -176,24 +189,10 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       ]
       verification_context = context.merge(function_id: 17)
 
-      recorded = owner.record_request(project_ref: 'local-verification-project', request_ref: 'local-verification-request', revision: 1,
-                                      request: verification_request, expected_revision: nil, initial_materials: materials, task_context: verification_context)
+      owner.record_request(project_ref: 'local-verification-project', request_ref: 'local-verification-request', revision: 1,
+                           request: verification_request, expected_revision: nil, initial_materials: materials, task_context: verification_context)
       assignment = owner.commit_initial_assignment(project_ref: 'local-verification-project', request_ref: 'local-verification-request',
                                                    task_context: verification_context)
-      evidence = lambda do |observed|
-        {
-          schema: 1, action: 'verify', destination: { function_id: 17 },
-          request: {
-            project_ref: 'local-verification-project', request_ref: 'local-verification-request', request_revision: 1,
-            request_digest: recorded[:request_digest], scope_ref: 'local-verification-scope'
-          },
-          input: { reference: assignment[:input_ref], digest: assignment[:input_digest] },
-          effect: { kind: 'material', identity: observed[:reference], task_id: verification_context[:task_id] },
-          observed_result: observed
-        }
-      end
-      admitted = owner.commit_effect(scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_digest: assignment[:input_digest],
-                                     expected_state: :absent, state: :admitted, payload: evidence.call({}), task_context: verification_context)
       report_base = {
         schema_version: 2, project_ref: 'local-verification-project', scope_ref: 'local-verification-scope', operation_id: 'verify-local',
         implementation_ref: 'candidate-local', source_set_digest: 'a' * 64, check_contract_ref: 'check-contract-local',
@@ -207,45 +206,37 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       expected_result = expected.except(:schema, :claim, :producer).merge(
         execution_refs: %w[rspec-local rubocop-local], report_digest: report_digest
       )
-      committed = owner.commit_verification_report(
-        scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_ref: assignment[:input_ref],
-        input_digest: assignment[:input_digest],
-        producer_result: {
-          success: true, status: :observed, report: report, report_bytes: report_bytes, report_digest: report_digest,
-          verification_expected: expected_result
-        },
-        task_context: verification_context
-      )
-      observed = committed.slice(:success, :reference, :digest, :byte_length)
-      submitted = owner.commit_effect(scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_digest: assignment[:input_digest],
-                                      expected_state: admitted[:state], state: :submitted, payload: evidence.call(observed),
-                                      expected_generation: admitted[:generation], expected_receipt_digest: admitted[:transition_digest],
-                                      task_context: verification_context)
-      owner.commit_effect(scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_digest: assignment[:input_digest],
-                          expected_state: submitted[:state], state: :completed, payload: evidence.call(observed),
-                          expected_generation: submitted[:generation], expected_receipt_digest: submitted[:transition_digest],
-                          task_context: verification_context)
-      prepared = Legion::Extensions::Developer::Helpers::VerificationHandoff.successor_assignment(
-        request: verification_request, request_digest: recorded[:request_digest], verification_operation_id: assignment[:operation_id],
-        verification: { ref: committed[:reference], digest: committed[:digest], expected: committed[:verification_expected] },
-        predecessor: { ref: 'verify-effect-local', digest: owner.effect(scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id],
-                                                                        task_context: verification_context).dig(:receipt, :digest) }
-      )
-      expect(prepared).to include(success: true)
-      successor = owner.commit_verification_successor(
-        scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_ref: assignment[:input_ref],
-        input_digest: assignment[:input_digest],
-        verification: { ref: committed[:reference], digest: committed[:digest], expected: committed[:verification_expected] },
-        task_context: verification_context
-      )
+      producer_result = {
+        success: true, status: :observed, report: report, report_bytes: report_bytes, report_digest: report_digest,
+        verification_expected: expected_result
+      }
+      result = with_task_context(verification_context) do
+        Legion::Extensions::Developer::Helpers::Verification.new(
+          scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_ref: assignment[:input_ref],
+          input_digest: assignment[:input_digest], producer_result: producer_result
+        ).record
+      end
+      replayed = with_task_context(verification_context) do
+        Legion::Extensions::Developer::Helpers::Verification.new(
+          scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_ref: assignment[:input_ref],
+          input_digest: assignment[:input_digest], producer_result: producer_result
+        ).record
+      end
 
       receipt = owner.admission_receipt(project_ref: 'local-verification-project', request_ref: 'local-verification-request',
                                         task_context: verification_context)
       projection = receipt.dig(:receipt, :verification_materials, 0)
-      expect(committed).to include(reference: 'verification-report-local', digest: Digest::SHA256.hexdigest(report_bytes))
-      expect(projection).to include(reference: 'verification-report-local', digest: committed[:digest], byte_length: report_bytes.bytesize,
+      expect(result).to include(success: true, status: 'task.completed', outcome: :recorded, verification_ref: 'verification-report-local',
+                                verification_digest: Digest::SHA256.hexdigest(report_bytes), report_digest: report_digest)
+      expect(result).not_to have_key(:next)
+      expect(replayed).to include(success: true, status: 'task.completed', outcome: :recorded, verification_ref: 'verification-report-local')
+      expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
+      expect(projection).to include(reference: 'verification-report-local', digest: result[:verification_digest], byte_length: report_bytes.bytesize,
                                     operation_id: 'verify-local')
-      expect(successor).to include(scope_ref: 'local-verification-scope', operation_id: 'measure-local', input_ref: 'measure-input-local')
+      expect(receipt.dig(:receipt, :result_assignments, 0)).to include(
+        scope_ref: 'local-verification-scope', operation_id: 'measure-local', input_ref: 'measure-input-local',
+        verification_ref: 'verification-report-local', verification_digest: result[:verification_digest]
+      )
       expect(Legion::JSON.dump(receipt[:receipt])).not_to include(report)
 
       other_owner = verification_context.merge(principal_id: 'process-owner-b')
@@ -266,6 +257,43 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       expect(Legion::Data::Model::Local::Developer::Request.on.count).to eq(2)
     end
 
+    it 'persists and reopens one owner-scoped bound-root origin without accepting a changed association' do
+      saved = owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                   expected_revision: nil, initial_materials: initial_materials, task_context: context)
+      binding = {
+        chain_id: 7, chain_name: 'developer.construct.v1', root_function_id: 17, scope_kind: 'project', scope_ref: 'local-scope',
+        tenant_id: nil, request_revision: 1, request_digest: saved[:request_digest], request_kind: 'construct',
+        graph_revision: 'a' * 64, invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest]
+      }
+      args = { project_ref: 'local-project', request_ref: 'local-request' }
+      frozen = owner.freeze_origin(
+        invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest], function_id: 17, args: args,
+        idempotency_key: 'local-origin-1', entry_binding: binding, task_context: context
+      )
+
+      Legion::Data::Local.shutdown
+      Legion::Data::Local.setup(database: @database_path)
+
+      resolver_context = context.merge(source: 'api', local_operation: true, function_id: 17)
+      resolved = with_task_context(resolver_context) do
+        Legion::Extensions::Developer::Helpers::ProjectRequest.resolve_origin(
+          function_id: 17, args: args,
+          origin: { invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest] }, task_context: resolver_context
+        )
+      end
+      expect(frozen).to include(success: true, entry_binding: binding)
+      expect(resolved).to include(
+        success: true, root_function_id: 17, chain_id: 7, request_revision: 1, request_digest: saved[:request_digest], request_kind: 'construct'
+      )
+      expect(owner.freeze_origin(
+               invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest], function_id: 17, args: args,
+               idempotency_key: 'other-key', entry_binding: binding, task_context: context
+             )).to include(success: false, reason: :request_conflict)
+      expect(owner.resolve_origin(function_id: 17, args: args.merge(request_ref: 'other-request'),
+                                  origin: { invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest] },
+                                  task_context: context)).to include(success: false, reason: :origin_conflict)
+    end
+
     it 'preserves verified-caller ownership when Host authentication is enabled' do
       process_row = owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
                                          expected_revision: nil, initial_materials: initial_materials, task_context: context)
@@ -279,6 +307,24 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       expect(owner.resolve_request(project_ref: 'local-project', request_ref: 'local-request', task_context: verified_context))
         .to include(success: true, request_digest: verified_row[:request_digest])
       expect(Legion::Data::Model::Local::Developer::Request.on.count).to eq(2)
+    end
+
+    it 'accepts only a complete Host-validated bound LOCAL context with persisted lineage' do
+      binding = {
+        chain_id: 7, chain_name: 'developer.construct.v1', root_function_id: 17, scope_kind: 'project', scope_ref: 'local-scope',
+        tenant_id: nil, graph_revision: 'a' * 64, invocation_ref: 22, invocation_digest: 'b' * 64,
+        request_revision: 1, request_digest: 'c' * 64, request_kind: 'construct'
+      }
+      bound = context.merge(local_operation: true, chain_id: 7, parent_id: 41, master_id: 41, relationship_id: 9, entry_binding: binding)
+
+      expect(owner.local_candidate?(task_context: bound)).to be(true)
+      expect(owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                  expected_revision: nil, initial_materials: initial_materials, task_context: bound)).to include(success: true)
+
+      [bound.except(:local_operation), bound.merge(entry_binding: binding.except(:graph_revision)),
+       bound.merge(parent_id: nil)].each do |invalid|
+        expect(owner.local_candidate?(task_context: invalid)).to be(false)
+      end
     end
 
     it 'refuses unmarked, mixed-mode, service, fleet-bound, and caller-tenant local requests without rows' do
@@ -305,6 +351,11 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       fleet_bound = context.merge(tenant_id: 'workload-tenant')
       expect(owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
                                   expected_revision: nil, initial_materials: initial_materials, task_context: fleet_bound))
+        .to include(success: false, reason: :local_fleet_handoff_forbidden)
+
+      forged_local_marker = context.merge(local_operation: true, chain_id: 7, relationship_id: 9)
+      expect(owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                                  expected_revision: nil, initial_materials: initial_materials, task_context: forged_local_marker))
         .to include(success: false, reason: :local_fleet_handoff_forbidden)
 
       tenant_claim = request.merge(tenant_id: 'caller-tenant')

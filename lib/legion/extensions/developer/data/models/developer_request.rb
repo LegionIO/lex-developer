@@ -72,6 +72,31 @@ module Legion
                 reject!(reason: :digest_mismatch) unless row[:request_digest] == invocation_digest
                 row
               end
+
+              def freeze_invocation_association(invocation_ref:, invocation_digest:, association:, task_context: nil, **)
+                row = reopen(invocation_ref: invocation_ref, invocation_digest: invocation_digest, task_context: task_context)
+                encoded = bytes(value: association)
+                stored = invocation_association(row: row)
+                return row if stored && bytes(value: stored).b == encoded.b
+
+                changed = where(id: row.id, tenant_id: tenant(task_context: task_context), invocation_association: nil)
+                          .update(invocation_association: Sequel.blob(encoded))
+                winner = where(id: row.id, tenant_id: tenant(task_context: task_context)).first
+                reject!(reason: :request_conflict) unless winner && changed.between?(0, 1)
+                reject!(reason: :request_conflict) unless bytes(value: invocation_association(row: winner)).b == encoded.b
+
+                winner
+              end
+
+              def invocation_association(row:, **)
+                encoded = row[:invocation_association]
+                return if encoded.nil?
+
+                value = json_load(encoded.to_s.b)
+                reject!(reason: :request_conflict) unless bytes(value: value).b == encoded.to_s.b
+
+                value
+              end
             end
 
             def snapshot(**)

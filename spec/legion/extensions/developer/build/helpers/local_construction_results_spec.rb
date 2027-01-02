@@ -78,6 +78,37 @@ RSpec.describe 'LOCAL Developer Construction and Results' do
     owner.commit_initial_assignment(project_ref: request[:project_ref], request_ref: request[:request_ref], task_context: task_context)
   end
 
+  def factory_bound_request
+    request = construct_request
+    factory_operation = {
+      action: 'factory_receipt', destination: { function_id: 18 }, input_ref: 'factory-input-local',
+      effect_receipt_ref: 'factory-effect-local', materials: %w[candidate-local selection-local],
+      outputs: {
+        project_report:  { reference: 'factory-report-local', role: 'project_report', max_bytes: 32_768, expected_absence: true },
+        factory_receipt: { reference: 'factory-receipt-local', role: 'factory_receipt', max_bytes: 32_768, expected_absence: true }
+      }
+    }
+    construction = request.fetch(:operations).fetch(:'construct-local').merge(
+      next_stage:         'factory-local',
+      terminal_selection: { target: 'factory_receipt', next_stage: 'factory-local' },
+      outputs:            request.fetch(:operations).fetch(:'construct-local').fetch(:outputs).merge(
+        terminal_selection: { reference: 'selection-local', role: 'terminal_selection', max_bytes: 4096, expected_absence: true },
+        next_input:         { reference: 'factory-input-local', role: 'assignment', max_bytes: 4096, expected_absence: true }
+      )
+    )
+
+    request.merge(operations: request.fetch(:operations).merge('construct-local': construction, 'factory-local': factory_operation))
+  end
+
+  def bound_context(request_digest:)
+    binding = {
+      chain_id: 7, chain_name: 'developer.construct.v1', root_function_id: 16, scope_kind: 'project', scope_ref: 'local-build-scope',
+      tenant_id: nil, graph_revision: 'a' * 64, invocation_ref: 21, invocation_digest: request_digest,
+      request_revision: 1, request_digest: request_digest, request_kind: 'construct'
+    }
+    context.merge(local_operation: true, chain_id: 7, parent_id: 100, master_id: 100, relationship_id: 43, entry_binding: binding)
+  end
+
   it 'persists a local candidate and terminal effect without a successor or fleet handoff' do
     request = construct_request
     assignment = record_request(request: request, materials: [{ reference: 'source-local', role: 'source', bytes: source }])
@@ -136,6 +167,31 @@ RSpec.describe 'LOCAL Developer Construction and Results' do
     expect(receipt.dig(:receipt, :result_assignments)).to contain_exactly(include(reference: 'result-input-local'))
     expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
     expect(Legion::Data::Model::Local::Developer::Material.on.count).to eq(4)
+  end
+
+  it 'returns a Tasker-proven Factory four-reference next input only for a bound LOCAL child' do
+    request = factory_bound_request
+    saved = owner.record_request(
+      project_ref: request[:project_ref], request_ref: request[:request_ref], revision: request[:request_revision], request: request,
+      expected_revision: nil, initial_materials: [{ reference: 'source-local', role: 'source', bytes: source }], task_context: context
+    )
+    task_context = bound_context(request_digest: saved[:request_digest])
+    assignment = owner.commit_initial_assignment(project_ref: request[:project_ref], request_ref: request[:request_ref], task_context: task_context)
+    proposal = { format: 'whole_file', edits: [{ path: 'lib/local_example.rb', before: source, after: revised }] }
+    manager = instance_double('TaskerManager')
+    construction = Legion::Extensions::Developer::Build::Helpers::Construction.new(**assignment, proposal: proposal)
+    allow(construction).to receive(:next_manager).and_return(manager)
+    expect(manager).to receive(:next_assignment).with(task_id: 101, function_id: 18).and_return(
+      success: true, task_id: 101, relationship: { action_id: 18 }
+    )
+
+    result = with_task_context(task_context) { construction.construct }
+
+    expect(result).to include(
+      success: true, construction_policy: 'artifact_only', terminal_selection: 'factory_receipt',
+      next: { scope_ref: 'local-build-scope', operation_id: 'factory-local', input_ref: 'factory-input-local', input_digest: be_a(String) }
+    )
+    expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
   end
 
   it 'refuses a caller-modified local Results four-reference input without a result effect' do

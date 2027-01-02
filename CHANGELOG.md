@@ -5,6 +5,12 @@
 ### Added
 - Validate declared immutable `verification_expected` and `check_contract` inputs for the normal Exec `ProjectReport.verify` producer without invoking Exec or Validator directly.
 - Provide a content-free LOCAL projection for an actually committed `project_verification` material and a canonical successor-assignment schema for Validator measurement.
+- Add the registered Verification recorder to commit a supplied canonical producer report, its effect evidence, and the persisted Validator assignment without dispatching either producer or consumer.
+- Package the inactive `developer.construct.v1` Loader manifest for persisted Requests-to-Construction and Construction-to-Factory Receipt edges, retaining server-selected LOCAL dispatch and fleet queue delivery outside the manifest.
+- Persist immutable fleet and LOCAL origin associations for the optional Host/Tasker project-chain admission path, retaining unbound LOCAL Requests as standalone custody.
+
+### Changed
+- Project the verified construction policy on Requests admission and permit a Host-validated persisted LOCAL relationship context to expose a Tasker-proven next input without accepting caller lineage.
 
 ## [0.1.16] - 2027-01-02
 
