@@ -24,7 +24,8 @@ module Legion
                          project_ref: { type: :string }, request_ref: { type: :string }, request_revision: { type: :integer, nullable: true },
                          request_digest: { type: :string, nullable: true }, scope_ref: { type: :string, nullable: true },
                          construction_policy: { type: :string, nullable: true },
-                         task_id: { type: :integer, nullable: true }, next: { type: :hash, nullable: true }, reason: { type: :string, nullable: true }
+                         task_id: { type: :integer, nullable: true }, root_task_id: { type: :integer, nullable: true },
+                         next: { type: :hash, nullable: true }, reason: { type: :string, nullable: true }
                        },
                        entry_binding: {
                          required: false, scope_kind: :project, selector: :request_kind,
@@ -59,7 +60,10 @@ module Legion
               if admitted[:success]
                 assignment = custody_owner.initial_assignment(project_ref: project_ref, request_ref: request_ref, task_context: context)
                 if assignment[:success]
-                  admitted_result(admitted: admitted, assignment: assignment, task_context: context, local: local_owner?(owner: custody_owner))
+                  submitted_result(
+                    owner: custody_owner, admitted: admitted, assignment: assignment, project_ref: project_ref, request_ref: request_ref,
+                    task_context: context
+                  )
                 else
                   hold(project_ref: project_ref, request_ref: request_ref, status: 'task.skipped', reason: assignment[:reason])
                 end
@@ -157,6 +161,96 @@ module Legion
 
           def local_bound_operation?(task_context:, **)
             Legion::Extensions::Developer::Helpers::LocalProjectRequest.bound_local_operation?(task_context: task_context)
+          end
+
+          def submitted_result(owner:, admitted:, assignment:, project_ref:, request_ref:, task_context:, **)
+            admission = local_root_admission(
+              owner: owner, admitted: admitted, project_ref: project_ref, request_ref: request_ref, task_context: task_context
+            )
+            if admission.nil?
+              admitted_result(admitted: admitted, assignment: assignment, task_context: task_context, local: local_owner?(owner: owner))
+            elsif admission[:success] == true
+              owner_admitted_result(admitted: admitted, admission: admission, task_context: task_context)
+            else
+              hold(project_ref: project_ref, request_ref: request_ref, status: 'task.skipped', reason: admission[:reason])
+            end
+          end
+
+          # An unbound LOCAL submit may become an owner-admitted root only
+          # after Host's read-only preflight returns the active graph binding.
+          # The caller supplies no chain, tenant, binding, or task metadata.
+          def local_root_admission(owner:, admitted:, project_ref:, request_ref:, task_context:, **)
+            return unless local_owner?(owner: owner) && !local_bound_operation?(task_context: task_context)
+            return unless origin_references?(admitted: admitted)
+
+            args = { project_ref: project_ref, request_ref: request_ref }
+            origin = admitted.slice(:invocation_ref, :invocation_digest)
+            prepared = prepare_admitted_local_root(args: args, origin: origin)
+            return unless prepared[:success] == true
+
+            admission_origin = local_origin(admitted: admitted, prepared: prepared, args: args)
+            if admission_origin[:success] == true
+              frozen = owner.freeze_origin(
+                **admission_origin.slice(:invocation_ref, :invocation_digest, :function_id, :args, :idempotency_key, :entry_binding),
+                task_context: task_context
+              )
+              frozen[:success] == true ? submit_local_origin(origin: admission_origin) : frozen
+            else
+              admission_origin
+            end
+          end
+
+          def submit_local_origin(origin:, **)
+            submitted = submit_admitted_local_root(
+              function_id: origin[:function_id], args: origin[:args], origin: origin.slice(:invocation_ref, :invocation_digest)
+            )
+            submitted[:success] == true && submitted[:task_id].is_a?(Integer) ? { success: true, root_task_id: submitted[:task_id] } : submitted
+          end
+
+          def prepare_admitted_local_root(args:, origin:, **)
+            require 'legion/ingress'
+            return { success: false, reason: :workflow_unavailable } unless Legion::Ingress.respond_to?(:prepare_admitted_local_root)
+
+            Legion::Ingress.prepare_admitted_local_root(args: args, source: 'owner', origin: origin)
+          rescue LoadError => e
+            handle_exception(e, level: :warn, operation: :developer_prepare_admitted_local_root)
+            { success: false, reason: :workflow_unavailable }
+          end
+
+          def submit_admitted_local_root(function_id:, args:, origin:, **)
+            require 'legion/ingress'
+            return { success: false, reason: :workflow_unavailable } unless Legion::Ingress.respond_to?(:submit_admitted_local_root)
+
+            Legion::Ingress.submit_admitted_local_root(function_id: function_id, args: args, source: 'owner', origin: origin)
+          rescue LoadError => e
+            handle_exception(e, level: :warn, operation: :developer_submit_admitted_local_root)
+            { success: false, reason: :workflow_unavailable }
+          end
+
+          def local_origin(admitted:, prepared:, args:, **)
+            valid = prepared.is_a?(Hash) && prepared[:root_function_id].is_a?(Integer) && prepared[:root_function_id].positive? &&
+                    prepared[:tenant_id].nil? && canonical_digest?(value: prepared[:idempotency_key]) && prepared[:entry_binding].is_a?(Hash)
+            return { success: false, reason: :workflow_unavailable } unless valid
+
+            { success: true, invocation_ref: admitted[:invocation_ref], invocation_digest: admitted[:invocation_digest],
+              function_id: prepared[:root_function_id], args: args, idempotency_key: prepared[:idempotency_key],
+              entry_binding: prepared[:entry_binding] }
+          end
+
+          def origin_references?(admitted:, **)
+            admitted[:invocation_ref].is_a?(Integer) && admitted[:invocation_ref].positive? &&
+              canonical_digest?(value: admitted[:invocation_digest]) && canonical_digest?(value: admitted[:request_digest]) &&
+              admitted[:request_revision].is_a?(Integer) && admitted[:request_revision].positive?
+          end
+
+          def canonical_digest?(value:, **)
+            value.is_a?(String) && value.match?(/\A[0-9a-f]{64}\z/)
+          end
+
+          def owner_admitted_result(admitted:, admission:, task_context:, **)
+            admitted.slice(:project_ref, :request_ref, :request_revision, :request_digest, :scope_ref)
+                    .merge(success: true, status: 'task.completed', outcome: :admitted, task_id: task_context[:task_id],
+                           root_task_id: admission[:root_task_id])
           end
 
           def native_next(assignment:, task_context:, **)

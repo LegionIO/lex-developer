@@ -109,6 +109,16 @@ module Legion
             end
           end
 
+          def prepare_origin(function_id:, args:, origin:, task_context: nil, **)
+            local_custody(task_context: task_context) do |owner_key|
+              invocation_ref, invocation_digest = Legion::Extensions::Developer::Helpers::ProjectRequest.origin_references(origin: origin)
+              row = Legion::Data::Model::Local::Developer::Request.reopen(
+                owner_key: owner_key, invocation_ref: invocation_ref, invocation_digest: invocation_digest
+              )
+              Legion::Extensions::Developer::Helpers::ProjectRequest.origin_preparation(row: row, function_id: function_id, args: args)
+            end
+          end
+
           def resolve_origin(function_id:, args:, origin:, task_context: nil, **)
             local_custody(task_context: task_context) do |owner_key|
               invocation_ref, invocation_digest = Legion::Extensions::Developer::Helpers::ProjectRequest.origin_references(origin: origin)

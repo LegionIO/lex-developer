@@ -80,6 +80,25 @@ module Legion
             end
           end
 
+          # Host invokes this before it derives any chain or graph commitment.
+          # The owner returns immutable request facts and its stable key only;
+          # Host alone maps request_kind to the active declared workflow.
+          def prepare_origin(function_id:, args:, origin:, task_context: nil, **)
+            if local_origin_context?(task_context: task_context)
+              return local_origin_preparation(function_id: function_id, args: args, origin: origin,
+                                              task_context: task_context)
+            end
+
+            context = task_context || { tenant_id: Legion::TenantContext.current }
+            custody(task_context: context) do
+              invocation_ref, invocation_digest = origin_references(origin: origin)
+              row = Legion::Extensions::Developer::Data::Model::DeveloperRequest.reopen(
+                invocation_ref: invocation_ref, invocation_digest: invocation_digest, task_context: context
+              )
+              origin_preparation(row: row, function_id: function_id, args: args)
+            end
+          end
+
           # Host calls this fixed owner resolver only from its owner admission
           # boundary. It reopens the original immutable row and returns the
           # saved commitments; it never selects a current revision or graph.
@@ -496,9 +515,43 @@ module Legion
             )
           end
 
+          def local_origin_preparation(function_id:, args:, origin:, task_context:, **)
+            Legion::Extensions::Developer::Helpers::LocalProjectRequest.prepare_origin(
+              function_id: function_id, args: args, origin: origin, task_context: task_context
+            )
+          end
+
           def origin_args?(args:, row:, **)
             args.is_a?(Hash) && args.keys.sort == %i[project_ref request_ref] &&
               args[:project_ref] == origin_value(row: row, key: :project_ref) && args[:request_ref] == origin_value(row: row, key: :request_ref)
+          end
+
+          def origin_preparation(row:, function_id:, args:, **)
+            request = origin_request(row: row)
+            request_kind = request[:request_kind]&.to_sym
+            reject!(reason: :origin_unavailable) unless REQUEST_KIND_CHAINS.key?(request_kind)
+            reject!(reason: :origin_unavailable) unless function_id.is_a?(Integer) && function_id.positive? && origin_args?(args: args, row: row)
+
+            invocation_ref = origin_id(row: row)
+            invocation_digest = origin_value(row: row, key: :request_digest)
+            origin_identity = {
+              invocation_ref: invocation_ref, invocation_digest: invocation_digest, function_id: function_id, args: args,
+              scope_ref: origin_value(row: row, key: :scope_ref), tenant_id: origin_value(row: row, key: :tenant_id),
+              request_revision: origin_value(row: row, key: :revision), request_kind: request_kind
+            }
+            {
+              success: true, invocation_ref: invocation_ref, invocation_digest: invocation_digest,
+              scope_ref: origin_value(row: row, key: :scope_ref), tenant_id: origin_value(row: row, key: :tenant_id),
+              request_revision: origin_value(row: row, key: :revision), request_digest: invocation_digest, request_kind: request_kind.to_s,
+              idempotency_key: stable_origin_key(origin: origin_identity)
+            }
+          end
+
+          def stable_origin_key(origin:, **)
+            document = {
+              schema: ORIGIN_SCHEMA, claim: 'developer_project_origin', **origin.merge(request_kind: origin[:request_kind].to_s)
+            }
+            digest(bytes: bytes(value: document))
           end
 
           def valid_origin_binding?(binding:, row:, function_id:, request_kind:, chain_name:, **)

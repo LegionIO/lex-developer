@@ -266,6 +266,13 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
         graph_revision: 'a' * 64, invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest]
       }
       args = { project_ref: 'local-project', request_ref: 'local-request' }
+      resolver_context = context.merge(source: 'api', local_operation: true, function_id: 17)
+      prepared = with_task_context(resolver_context) do
+        Legion::Extensions::Developer::Helpers::ProjectRequest.prepare_origin(
+          function_id: 17, args: args,
+          origin: { invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest] }, task_context: resolver_context
+        )
+      end
       frozen = owner.freeze_origin(
         invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest], function_id: 17, args: args,
         idempotency_key: 'local-origin-1', entry_binding: binding, task_context: context
@@ -274,7 +281,6 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       Legion::Data::Local.shutdown
       Legion::Data::Local.setup(database: @database_path)
 
-      resolver_context = context.merge(source: 'api', local_operation: true, function_id: 17)
       resolved = with_task_context(resolver_context) do
         Legion::Extensions::Developer::Helpers::ProjectRequest.resolve_origin(
           function_id: 17, args: args,
@@ -282,6 +288,10 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
         )
       end
       expect(frozen).to include(success: true, entry_binding: binding)
+      expect(prepared).to include(
+        success: true, invocation_ref: saved[:invocation_ref], request_kind: 'construct', tenant_id: nil,
+        idempotency_key: match(/\A[0-9a-f]{64}\z/)
+      )
       expect(resolved).to include(
         success: true, root_function_id: 17, chain_id: 7, request_revision: 1, request_digest: saved[:request_digest], request_kind: 'construct'
       )

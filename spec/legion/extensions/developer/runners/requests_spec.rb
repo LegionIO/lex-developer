@@ -31,6 +31,7 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
         origin_resolver: Legion::Extensions::Developer::Helpers::ProjectRequest
       )
       expect(described_class.definition_for(:submit).dig(:outputs, :construction_policy)).to eq(type: :string, nullable: true)
+      expect(described_class.definition_for(:submit).dig(:outputs, :root_task_id)).to eq(type: :integer, nullable: true)
     end
 
     it 'records declared custody and reports standalone admission without an effect or child' do
@@ -118,6 +119,111 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
 
       expect(result).to include(construction_policy: 'artifact_only')
       expect(result).not_to include(construction_policy: 'independently_assessed')
+    end
+
+    it 'persists a LOCAL owner origin then asks Host to submit one bound root without caller routing metadata' do
+      local_owner = double('local project request owner')
+      local_context = context.except(:tenant_id).merge(
+        principal_id: 'process-owner-a', principal_type: :human, principal_source: :process, operation_owner: :process
+      )
+      recorded = admitted.merge(invocation_ref: 12, invocation_digest: 'd' * 64)
+      prepared = {
+        success: true, root_function_id: 19, tenant_id: nil, idempotency_key: 'e' * 64,
+        entry_binding: {
+          chain_id: 5, chain_name: 'developer.construct.v1', root_function_id: 19, scope_kind: 'project', scope_ref: 'scope-1',
+          tenant_id: nil, request_revision: 1, request_digest: 'a' * 64, request_kind: 'construct',
+          graph_revision: 'c' * 64, invocation_ref: 12, invocation_digest: 'd' * 64
+        }
+      }
+      allow(described_class).to receive(:task_context).and_return(local_context)
+      allow(described_class).to receive(:owner).with(task_context: local_context).and_return(local_owner)
+      allow(described_class).to receive(:local_owner?).with(owner: local_owner).and_return(true)
+      allow(described_class).to receive(:local_bound_operation?).with(task_context: local_context).and_return(false)
+      allow(local_owner).to receive(:declared_initial_assignment).and_return(success: true)
+      allow(local_owner).to receive(:record_request).and_return(recorded)
+      allow(local_owner).to receive(:commit_initial_assignment).and_return(assignment)
+      allow(local_owner).to receive(:initial_assignment).and_return(assignment)
+      expect(described_class).to receive(:prepare_admitted_local_root).with(
+        args: { project_ref: 'project-1', request_ref: 'request-1' }, origin: { invocation_ref: 12, invocation_digest: 'd' * 64 }
+      ).and_return(prepared)
+      expect(local_owner).to receive(:freeze_origin) do |**fields|
+        expect(fields).to include(
+          invocation_ref: 12, invocation_digest: 'd' * 64, function_id: 19,
+          args: { project_ref: 'project-1', request_ref: 'request-1' }
+        )
+        expect(fields.dig(:entry_binding, :chain_id)).to eq(5)
+        expect(fields.dig(:entry_binding, :tenant_id)).to be_nil
+        expect(fields[:idempotency_key]).to match(/\A[0-9a-f]{64}\z/)
+        { success: true }
+      end
+      expect(described_class).to receive(:submit_admitted_local_root).with(
+        function_id: 19, args: { project_ref: 'project-1', request_ref: 'request-1' },
+        origin: { invocation_ref: 12, invocation_digest: 'd' * 64 }
+      ).and_return(success: true, status: 'task.queued', task_id: 91)
+
+      result = described_class.submit(project_ref: 'project-1', request_ref: 'request-1', request: request)
+
+      expect(result).to include(success: true, status: 'task.completed', task_id: 81, root_task_id: 91)
+      expect(result).not_to have_key(:next)
+    end
+
+    it 'keeps an unbound LOCAL submit standalone when Host preflight is unavailable' do
+      local_owner = double('local project request owner')
+      local_context = context.except(:tenant_id).merge(
+        principal_id: 'process-owner-a', principal_type: :human, principal_source: :process, operation_owner: :process
+      )
+      recorded = admitted.merge(invocation_ref: 12, invocation_digest: 'd' * 64)
+      allow(described_class).to receive(:task_context).and_return(local_context)
+      allow(described_class).to receive(:owner).with(task_context: local_context).and_return(local_owner)
+      allow(described_class).to receive(:local_owner?).with(owner: local_owner).and_return(true)
+      allow(described_class).to receive(:local_bound_operation?).with(task_context: local_context).and_return(false)
+      allow(local_owner).to receive(:declared_initial_assignment).and_return(success: true)
+      allow(local_owner).to receive(:record_request).and_return(recorded)
+      allow(local_owner).to receive(:commit_initial_assignment).and_return(assignment)
+      allow(local_owner).to receive(:initial_assignment).and_return(assignment)
+      expect(described_class).to receive(:prepare_admitted_local_root).with(
+        args: { project_ref: 'project-1', request_ref: 'request-1' }, origin: { invocation_ref: 12, invocation_digest: 'd' * 64 }
+      ).and_return(success: false, reason: :chain_unavailable)
+      expect(local_owner).not_to receive(:freeze_origin)
+      expect(described_class).not_to receive(:submit_admitted_local_root)
+
+      result = described_class.submit(project_ref: 'project-1', request_ref: 'request-1', request: request)
+
+      expect(result).to eq(
+        recorded.slice(:project_ref, :request_ref, :request_revision, :request_digest, :scope_ref)
+                .merge(status: 'task.completed', outcome: :admitted, success: true, task_id: 81)
+      )
+    end
+
+    it 'holds after an association failure instead of submitting a root' do
+      local_owner = double('local project request owner')
+      local_context = context.except(:tenant_id).merge(
+        principal_id: 'process-owner-a', principal_type: :human, principal_source: :process, operation_owner: :process
+      )
+      recorded = admitted.merge(invocation_ref: 12, invocation_digest: 'd' * 64)
+      prepared = {
+        success: true, root_function_id: 19, tenant_id: nil, idempotency_key: 'e' * 64,
+        entry_binding: {
+          chain_id: 5, chain_name: 'developer.construct.v1', root_function_id: 19, scope_kind: 'project', scope_ref: 'scope-1',
+          tenant_id: nil, request_revision: 1, request_digest: 'a' * 64, request_kind: 'construct',
+          graph_revision: 'c' * 64, invocation_ref: 12, invocation_digest: 'd' * 64
+        }
+      }
+      allow(described_class).to receive(:task_context).and_return(local_context)
+      allow(described_class).to receive(:owner).with(task_context: local_context).and_return(local_owner)
+      allow(described_class).to receive(:local_owner?).with(owner: local_owner).and_return(true)
+      allow(described_class).to receive(:local_bound_operation?).with(task_context: local_context).and_return(false)
+      allow(local_owner).to receive(:declared_initial_assignment).and_return(success: true)
+      allow(local_owner).to receive(:record_request).and_return(recorded)
+      allow(local_owner).to receive(:commit_initial_assignment).and_return(assignment)
+      allow(local_owner).to receive(:initial_assignment).and_return(assignment)
+      allow(described_class).to receive(:prepare_admitted_local_root).and_return(prepared)
+      allow(local_owner).to receive(:freeze_origin).and_return(success: false, reason: :request_conflict)
+      expect(described_class).not_to receive(:submit_admitted_local_root)
+
+      result = described_class.submit(project_ref: 'project-1', request_ref: 'request-1', request: request)
+
+      expect(result).to include(success: false, status: 'task.skipped', reason: :request_conflict)
     end
 
     it 'keeps trusted local custody out of Tasker even when its initial assignment is valid' do

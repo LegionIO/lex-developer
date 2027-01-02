@@ -154,6 +154,11 @@ scope_ref: 'scope-1' })
       tenant_id: 'tenant-a', request_revision: 1, request_digest: saved[:request_digest], request_kind: 'construct',
       graph_revision: 'a' * 64, invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest]
     }
+    prepared = Legion::TenantContext.with('tenant-a') do
+      Legion::Extensions::Developer::Helpers::ProjectRequest.prepare_origin(
+        function_id: 17, args: args, origin: { invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest] }
+      )
+    end
     frozen = Legion::Extensions::Developer::Helpers::ProjectRequest.freeze_origin(
       invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest], function_id: 17, args: args,
       idempotency_key: 'fleet-origin-1', entry_binding: binding, task_context: context
@@ -165,6 +170,10 @@ scope_ref: 'scope-1' })
     end
 
     expect(frozen).to include(success: true, function_id: 17, args: args, entry_binding: binding)
+    expect(prepared).to include(
+      success: true, invocation_ref: saved[:invocation_ref], request_kind: 'construct', tenant_id: 'tenant-a',
+      idempotency_key: match(/\A[0-9a-f]{64}\z/)
+    )
     expect(resolved).to include(
       success: true, invocation_ref: saved[:invocation_ref], root_function_id: 17, chain_id: 9,
       request_revision: 1, request_digest: saved[:request_digest], request_kind: 'construct'
