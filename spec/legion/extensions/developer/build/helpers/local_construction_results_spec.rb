@@ -235,6 +235,47 @@ RSpec.describe 'LOCAL Developer Construction and Results' do
     expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
   end
 
+  context 'with an explicitly declared implementation output' do
+    let(:source) { "module LocalExample\n  def self.value(value:)\n    value\n  end\nend\n" }
+    let(:revised) { "module LocalExample\n  def self.value(value:)\n    value + 1\n  end\nend\n" }
+
+    it 'uses ordinary authoring once and reopens the identical actual implementation without execution' do
+      request = construct_request
+      operation = request[:operations].fetch(:'construct-local').except(:next_stage).merge(
+        exec_manifest: { schema_version: 1, entries: [{ path: 'lib/local_example.rb', role: 'source', mode: 0o644 }],
+                         entry: 'lib/local_example.rb', receiver: 'LocalExample', method: 'value', calling_convention: 'keyword', dependencies: [] },
+        context:       { schema: 1, required: true, max_bytes: 4096, items: [{ label: 'lib/local_example.rb', reference: 'source-local', role: 'source',
+                                                                     digest: Digest::SHA256.hexdigest(source), byte_length: source.bytesize }] },
+        outputs:       { candidate:      { reference: 'candidate-local', role: 'candidate', max_bytes: 32_768, expected_absence: true },
+                         implementation: { reference: 'implementation-local', role: 'implementation', max_bytes: 65_536, expected_absence: true } }
+      )
+      request = request.merge(operations: { 'construct-local': operation })
+      assignment = record_request(request: request, materials: [{ reference: 'source-local', role: 'source', bytes: source }])
+      reply = synthetic_model_reply
+      reply.message[:content] = Legion::JSON.dump({ format: 'whole_file', edits: [{ path: 'lib/local_example.rb', before: source, after: revised }] })
+      allow(Legion::LLM).to receive(:chat).and_return(reply)
+      Legion::Settings.with_overlay(extensions: { exec: Legion::Extensions::Exec.default_settings }) do
+        arguments = assignment.slice(:scope_ref, :operation_id, :input_ref, :input_digest)
+        first = with_task_context(context) { Legion::Extensions::Developer::Build::Runners::Construction.construct(**arguments) }
+        replay = with_task_context(context) { Legion::Extensions::Developer::Build::Runners::Construction.construct(**arguments) }
+        expect(first).to include(success: true, implementation_ref: 'implementation-local', implementation_digest: be_a(String))
+        expect(replay).to include(first.slice(:candidate_ref, :candidate_digest, :implementation_ref, :implementation_digest,
+                                              :implementation_source_set_digest))
+        expect(Legion::LLM).to have_received(:chat).once
+        material = owner.read_material(scope_ref: request[:scope_ref], operation_id: 'construct-local', reference: first[:implementation_ref],
+                                       digest: first[:implementation_digest], role: 'implementation', task_context: context)
+        document = Legion::JSON.load(material[:material])
+        manifest = Legion::Extensions::Exec::Helpers::SourceManifest.new(document: document[:manifest])
+        expect(manifest.valid?(limits: document[:limits], adapter: 'ruby')).to be(true)
+        expect(document[:manifest][:entries].first[:bytes]).to eq(revised)
+        expect(document[:source_set_digest]).to eq(first[:implementation_source_set_digest])
+        expect(document[:parent_source_manifest]).to eq(request[:source_manifest])
+        expect(document).not_to have_key(:execution)
+        expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
+      end
+    end
+  end
+
   it 'refuses a caller-modified local Results four-reference input without a result effect' do
     request = construct_request
     assignment = record_request(request: request, materials: [{ reference: 'source-local', role: 'source', bytes: source }])

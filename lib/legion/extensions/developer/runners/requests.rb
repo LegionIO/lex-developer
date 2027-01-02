@@ -120,7 +120,8 @@ module Legion
               recorded = owner.record_request(project_ref: project_ref, request_ref: request_ref, revision: request[:request_revision], request: request,
                                               expected_revision: expected_revision, initial_materials: initial_materials, task_context: task_context)
               if recorded[:success]
-                initial = owner.commit_initial_assignment(project_ref: project_ref, request_ref: request_ref, task_context: task_context)
+                initial = owner.commit_initial_assignment(project_ref: project_ref, request_ref: request_ref, task_context: task_context,
+                                                          **recorded.slice(:invocation_ref, :invocation_digest))
                 initial[:success] ? recorded : initial
               else
                 recorded

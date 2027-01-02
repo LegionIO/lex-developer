@@ -16,7 +16,7 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Construction do
     {
       source_manifest: { source_set_digest: 'c' * 64, entries: [{ path: 'lib/example.rb', material_ref: 'source-1', role: 'source',
                                                                     byte_length: source.bytesize, sha256: Digest::SHA256.hexdigest(source) }] },
-      permitted_edits: [], strategy: {}
+      permitted_edits: [{ action: 'replace', path: 'lib/example.rb', prior_digest: Digest::SHA256.hexdigest(source) }], strategy: {}
     }
   end
   let(:candidate) do

@@ -3,10 +3,12 @@
 ## [0.1.18] - 2027-01-02
 
 ### Added
+- Commit actual edited source bytes as a declared static Exec implementation material, retaining original parent vector and distinct implementation/source-set commitments without execution.
 - Preserve actual original recording-task provenance for declared initial materials through nullable additive Request metadata; historical unknown sources remain unverified.
 - Expose immutable terminal result and optional independent assessment evidence through the read-only RequestStatus helper used by Requests.status, refusing mismatched effect, assignment, or material lineage.
 
 ### Fixed
+- Recover exact archived owner invocations through explicit immutable origin references without current-graph substitution or new sends, and commit a newly recorded revision's initial input using its actual origin.
 - Preserve genuine measured Results outcomes and original Factory producer effects without requiring or inventing a construction candidate.
 - Commit replay-stable Observation and Verification successor inputs only through declared custody and native Tasker proof, preserving actual policy and evaluator commitments.
 - Validate genuine measured and assessed LOCAL successor material references against their completed producer effect.

@@ -11,11 +11,12 @@ module Legion
           include Legion::Extensions::Helpers::Lex
           include Legion::Extensions::Developer::Helpers::ProjectSchema
 
-          def initialize(request:, owner:, task_context:, **)
+          def initialize(request:, owner:, task_context:, origin: {}, **)
             @request = request
             @document = request.fetch(:request)
             @owner = owner
             @context = task_context
+            @origin = origin
           end
 
           def read(reference:, digest:, role:, action:, **)
@@ -26,7 +27,7 @@ module Legion
             end
             reject!(reason: :report_producer_mismatch) unless producers.size == 1
             operation_id, operation = producers.first
-            effect = checked(result: @owner.effect(scope_ref: @request[:scope_ref], operation_id: operation_id.to_s, task_context: @context))
+            effect = checked(result: @owner.effect(scope_ref: @request[:scope_ref], operation_id: operation_id.to_s, task_context: @context, **@origin))
             reject!(reason: :effect_state_unavailable) unless effect[:state] == :completed
             evidence = output(operation_id: operation_id.to_s, operation: operation, effect: effect, role: role)
             reject!(reason: :digest_mismatch) unless evidence[:reference] == reference && evidence[:digest] == digest
@@ -93,7 +94,7 @@ module Legion
             producers = @document[:operations].select { |_id, operation| operation[:effect_receipt_ref] == reference }
             reject!(reason: :effect_conflict) unless producers.size == 1 && digest?(value: expected)
             operation_id, = producers.first
-            prior = checked(result: @owner.effect(scope_ref: @request[:scope_ref], operation_id: operation_id.to_s, task_context: @context))
+            prior = checked(result: @owner.effect(scope_ref: @request[:scope_ref], operation_id: operation_id.to_s, task_context: @context, **@origin))
             receipt = prior[:receipt]
             reject!(reason: :effect_conflict) unless prior[:state] == :completed && receipt.is_a?(Hash) && receipt[:reference] == reference &&
                                                      receipt[:digest] == expected && digest(bytes: bytes(value: receipt[:payload])) == expected
@@ -101,7 +102,7 @@ module Legion
 
           def material(operation_id:, reference:, digest:, role:, byte_length: nil, max_bytes: nil, **)
             value = checked(result: @owner.read_material(scope_ref: @request[:scope_ref], operation_id: operation_id,
-                                                         reference: reference, digest: digest, role: role, task_context: @context))
+                                                         reference: reference, digest: digest, role: role, task_context: @context, **@origin))
             encoded = value[:material]
             reject!(reason: :digest_mismatch) unless encoded.is_a?(String) && self.digest(bytes: encoded) == digest &&
                                                      (!byte_length || encoded.bytesize == byte_length) && (!max_bytes || encoded.bytesize <= max_bytes)

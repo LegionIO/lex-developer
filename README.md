@@ -526,3 +526,26 @@ candidate. It retains the original measurement and verification commitments, rec
 an observed, failed or unassessed technical outcome. Factory-selected Results additionally
 verify the original Factory producer effect and exact receipt role. Missing selectors,
 changed selectors and required-next failures hold without a successful routing result.
+
+For recovery only, `RequestStatus.read` accepts the saved `invocation_ref` and
+`invocation_digest` alongside the original public pair. It reopens that exact
+owner/tenant-scoped row and returns `recovery_only: true`, the original native origin
+pair and `original_request` as the raw immutable request Hash. The current task context
+is retained. Known-digest `read_material` and `effect` accept the same optional origin
+references to read original assignments, source, candidate and implementation material.
+Missing, conflicting or ambiguous origin data never selects the latest revision.
+This read makes no eligibility decision and creates no task, proposal or effect.
+
+An explicit `outputs.implementation` slot can record a static Exec implementation.
+Its `exec_manifest` template declares the intended final paths, roles and integer modes,
+plus explicit `entry`, `receiver`, `method`, `calling_convention: 'keyword'` and dependency
+name/version commitments. Construction fills only actual byte lengths/hashes/bytes from
+the permitted edited source set, uses the server's configured runtime/isolation limits,
+and commits the resulting `implementation` material. The candidate contains its exact
+`implementation_ref`, `implementation_digest` and `implementation_source_set_digest`.
+The existing candidate `source_set_digest` remains the original parent commitment;
+`parent_source_manifest` and `original_request` keep that parent vector distinct.
+No execution receipt is created by this static adaptation. Observation can consume
+that exact implementation through its declared material reference and public input.
+Independently assessed construction first verifies the actual sealed evaluator and
+keeps its exact expected/control/verifier material references out of authoring inputs.

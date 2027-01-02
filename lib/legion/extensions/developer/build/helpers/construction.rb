@@ -3,6 +3,9 @@
 require 'digest/sha2'
 require 'legion/extensions/developer/build/helpers/assignment'
 require 'legion/extensions/developer/helpers/recorded_material'
+require 'legion/extensions/developer/build/helpers/independent_inputs'
+require 'legion/extensions/developer/build/helpers/implementation_material'
+require 'legion/extensions/developer/build/helpers/artifact_edits'
 
 module Legion
   module Extensions
@@ -69,8 +72,20 @@ module Legion
               @owner.reject!(reason: @request_result[:reason]) unless @request_result[:success]
               @request = @request_result[:request]
               validate_evaluator
+              resolve_source
+            end
+
+            def resolve_source(**)
               @source_manifest = @request[:source_manifest]
               @owner.reject!(reason: :source_contract_unavailable) unless @source_manifest.is_a?(Hash) && @source_manifest[:entries].is_a?(Array)
+              if @independent_inputs
+                references = @source_manifest[:entries].map { |item| item[:material_ref] } +
+                             Array(@ordinary_context.dig(:consumption, :items)).map { |item| item[:reference] }
+                @independent_inputs.reject_contamination!(protected_refs: @evaluator[:protected_refs], references: references)
+                if @evaluator[:artifact][:evidence_kind] == 'exec' && @assignment.dig(:outputs, :implementation, :role) != 'implementation'
+                  @owner.reject!(reason: :implementation_contract_unavailable)
+                end
+              end
               @sources = declared_sources
               @adapter_assignment = @assignment.merge(
                 source_manifest: @source_manifest, permitted_edits: @request.fetch(:permitted_edits, [])
@@ -80,26 +95,19 @@ module Legion
                 assignment: @adapter_assignment, sources: @sources
               )
               @owner.reject!(reason: @inspection[:reason] || :unsupported_project) unless @inspection[:success]
+              prepare_implementation
             end
 
             def validate_evaluator(**)
               return unless @assignment[:construction_policy] == 'independently_assessed'
 
-              reference = @assignment[:evaluator_ref]
-              digest = @assignment[:evaluator_digest]
-              @owner.reject!(reason: :evaluator_unavailable) unless reference.is_a?(String) && @owner.digest?(value: digest)
-              recorded = Legion::Extensions::Developer::Helpers::RecordedMaterial.new(request: @request_result, owner: @owner, task_context: @task_context)
-              evidence = recorded.read(reference: reference, digest: digest, role: 'assessment', action: 'freeze_checks')
-              frozen = evidence[:artifact]
-              valid = frozen[:schema_version] == 2 && frozen[:status] == 'sealed' && frozen[:definition].is_a?(Hash) &&
-                      frozen[:definition][:scope_ref] == @arguments[:scope_ref]
-              @owner.reject!(reason: :evaluator_unavailable) unless valid
-              producer = @request.fetch(:operations).fetch(evidence[:operation_id].to_sym)
-              function = Legion::Data::Model::Function[producer.dig(:destination, :function_id)]
-              valid_function = function && function.name == 'freeze_checks' && function.runner &&
-                               function.runner.namespace == 'Legion::Extensions::Eval::Runners::Behavior'
-              @owner.reject!(reason: :evaluator_unavailable) unless valid_function
-              @evaluator = frozen
+              @independent_inputs = Legion::Extensions::Developer::Build::Helpers::IndependentInputs.new(
+                request: @request_result, assignment: @assignment, owner: @owner, task_context: @task_context
+              )
+              @evaluator = @independent_inputs.verify
+              return if @assignment[:parent_ref] == @evaluator[:artifact][:definition][:parent_ref]
+
+              @owner.reject!(reason: :parent_binding_mismatch)
             end
 
             def declared_sources(**)
@@ -134,7 +142,11 @@ module Legion
                 assignment: @adapter_assignment, sources: @sources, proposal: proposal
               )
               @owner.reject!(reason: applied[:reason] || :construction_unavailable) unless applied[:success]
+              Legion::Extensions::Developer::Build::Helpers::ArtifactEdits.validate(
+                original: @sources, result: applied, permitted: @request.fetch(:permitted_edits, [])
+              )
               commit_consumed_context
+              commit_implementation(sources: applied[:sources])
               candidate = {
                 schema: 1, claim: 'project_candidate', project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref],
                 request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref],
@@ -142,6 +154,7 @@ module Legion
                 sources: applied[:sources], manifest: applied[:manifest], diff: applied[:diff], affected_paths: applied[:affected_paths]
               }
               candidate.merge!(consumed_context_projection) if @consumed_context_receipt
+              candidate.merge!(implementation_projection) if @implementation
               candidate
             end
 
@@ -158,6 +171,49 @@ module Legion
               parsed = Legion::Extensions::Developer::Helpers::ChangeParser.parse_proposal(content: response[:content], format: 'whole_file')
               @owner.reject!(reason: parsed[:reason]) unless parsed[:success]
               parsed[:proposal]
+            end
+
+            def prepare_implementation(**)
+              slot = @assignment.dig(:outputs, :implementation)
+              return unless slot
+
+              @owner.reject!(reason: :implementation_contract_unavailable) unless slot[:role] == 'implementation'
+              @execution_helper = if @adapter.equal?(Legion::Extensions::Developer::Build::Helpers::PythonAdapter)
+                                    Legion::Extensions::Exec::Helpers::PublicPythonCall.new
+                                  else
+                                    Legion::Extensions::Exec::Helpers::PublicCall.new
+                                  end
+              @implementation_runtime = @execution_helper.configured_runtime
+              @owner.reject!(reason: :runtime_unavailable) unless @implementation_runtime
+              template = @assignment[:exec_manifest]
+              source = Legion::Extensions::Exec::Helpers::SourceManifest.new(document: template)
+              valid = template.is_a?(Hash) && template[:entries].is_a?(Array) && template[:dependencies].is_a?(Array) &&
+                      source.valid_callable?(adapter: @execution_helper.adapter) && template[:calling_convention] == 'keyword' &&
+                      @execution_helper.valid_limits?(limits: @execution_helper.settings[:isolation])
+              @owner.reject!(reason: :implementation_contract_unavailable) unless valid
+            end
+
+            def commit_implementation(sources:, **)
+              slot = @assignment.dig(:outputs, :implementation)
+              return unless slot
+
+              implementation = Legion::Extensions::Developer::Build::Helpers::ImplementationMaterial.build(
+                request: @request, request_digest: @assignment[:request_digest], assignment: @assignment, sources: sources, runtime: @implementation_runtime,
+                limits: @execution_helper.settings[:isolation], adapter: @execution_helper.adapter
+              )
+              encoded = Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: implementation)
+              committed = @owner.commit_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'implementation',
+                                                 bytes: encoded, expected_absence: slot[:expected_absence], task_context: @task_context)
+              @owner.reject!(reason: committed[:reason]) unless committed[:success]
+              unless committed[:reference] == slot[:reference] && committed[:digest] == Digest::SHA256.hexdigest(encoded)
+                @owner.reject!(reason: :digest_mismatch)
+              end
+              @implementation = committed.slice(:reference, :digest).merge(source_set_digest: implementation[:source_set_digest])
+            end
+
+            def implementation_projection(**)
+              { implementation_ref: @implementation[:reference], implementation_digest: @implementation[:digest],
+                implementation_source_set_digest: @implementation[:source_set_digest] }
             end
 
             def commit_consumed_context(**)
@@ -257,7 +313,23 @@ module Legion
               candidate = Legion::Extensions::Developer::Helpers::ProjectSchema.json_load(bytes)
               @owner.reject!(reason: :effect_conflict) unless candidate.is_a?(Hash) && candidate[:claim] == 'project_candidate' &&
                                                               candidate[:operation_id] == @arguments[:operation_id]
+              restore_implementation(candidate: candidate)
               candidate
+            end
+
+            def restore_implementation(candidate:, **)
+              return unless @assignment.dig(:outputs, :implementation)
+
+              reference, digest = candidate.values_at(:implementation_ref, :implementation_digest)
+              @owner.reject!(reason: :implementation_contract_unavailable) unless reference.is_a?(String) && @owner.digest?(value: digest)
+              material = @owner.read_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id],
+                                              reference: reference, digest: digest, role: 'implementation', task_context: @task_context)
+              @owner.reject!(reason: material[:reason]) unless material[:success]
+              @owner.reject!(reason: :digest_mismatch) unless Digest::SHA256.hexdigest(material[:material]) == digest
+              document = Legion::Extensions::Developer::Helpers::ProjectSchema.json_load(material[:material])
+              @owner.reject!(reason: :implementation_contract_unavailable) unless document.is_a?(Hash) &&
+                                                                                  document[:source_set_digest] == candidate[:implementation_source_set_digest]
+              @implementation = { reference: reference, digest: digest, source_set_digest: document[:source_set_digest] }
             end
 
             def commit_terminal_selection(acknowledgement:, **)
@@ -313,6 +385,7 @@ module Legion
                                         affected_paths: candidate[:affected_paths]).merge(terminal_selection_projection(selection: selection))
               result[:construction_policy] = @assignment[:construction_policy] if @assignment[:construction_policy]
               result.merge!(consumed_context_projection) if @consumed_context_receipt
+              result.merge!(implementation_projection) if @implementation
               result
             end
 
@@ -395,6 +468,7 @@ module Legion
                 candidate_ref: acknowledgement[:reference], candidate_digest: acknowledgement[:digest]
               )
               assignment.merge!(@assignment.slice(:evaluator_ref, :evaluator_digest).compact)
+              assignment.merge!(implementation_projection) if @implementation
               if selection
                 assignment.merge!(terminal_selection_projection(selection: selection))
                 assignment.merge!(selection[:selection].slice(:assessment_ref, :assessment_digest, :project_report_ref, :project_report_digest).compact)

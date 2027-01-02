@@ -13,12 +13,14 @@ module Legion
           include Legion::Extensions::Helpers::Lex
           include Legion::Extensions::Developer::Helpers::ProjectSchema
 
-          def self.read(project_ref:, request_ref:, task_context: nil, **)
-            new(project_ref: project_ref, request_ref: request_ref, task_context: task_context).read
+          def self.read(project_ref:, request_ref:, task_context: nil, invocation_ref: nil, invocation_digest: nil, **)
+            new(project_ref: project_ref, request_ref: request_ref, task_context: task_context,
+                invocation_ref: invocation_ref, invocation_digest: invocation_digest).read
           end
 
-          def initialize(project_ref:, request_ref:, task_context: nil, owner: nil, **)
+          def initialize(project_ref:, request_ref:, task_context: nil, owner: nil, invocation_ref: nil, invocation_digest: nil, **)
             @references = { project_ref: project_ref, request_ref: request_ref }
+            @origin = { invocation_ref: invocation_ref, invocation_digest: invocation_digest }.compact
             @context = task_context || Legion::Context.current_task_context || {}
             @owner = owner || if Legion::Extensions::Developer::Helpers::LocalProjectRequest.local_candidate?(task_context: @context)
                                 Legion::Extensions::Developer::Helpers::LocalProjectRequest
@@ -29,17 +31,18 @@ module Legion
 
           def read(**)
             @references.each_value { |value| identifier(value: value) }
-            @request = checked(result: @owner.resolve_request(**@references, task_context: @context))
-            checked(result: @owner.initial_assignment(**@references, task_context: @context))
+            @request = checked(result: @owner.resolve_request(**@references, task_context: @context, **@origin))
+            checked(result: @owner.initial_assignment(**@references, task_context: @context, **@origin))
             @document = @request[:request]
             reject!(reason: :invalid_manifest) unless @document.is_a?(Hash) && @document[:operations].is_a?(Hash)
-            @evidence = Legion::Extensions::Developer::Helpers::RecordedMaterial.new(request: @request, owner: @owner, task_context: @context)
+            @evidence = Legion::Extensions::Developer::Helpers::RecordedMaterial.new(request: @request, owner: @owner, task_context: @context, origin: @origin)
             result = @request.slice(:project_ref, :request_ref, :request_revision, :request_digest, :scope_ref)
                              .merge(success: true, status: 'task.pending', outcome: :admitted)
             if @owner.equal?(Legion::Extensions::Developer::Helpers::LocalProjectRequest)
-              admission = checked(result: @owner.admission_receipt(**@references, task_context: @context))
+              admission = checked(result: @owner.admission_receipt(**@references, task_context: @context, **@origin))
               result[:admission_receipt] = admission[:receipt] if admission[:receipt]
             end
+            result.merge!(recovery_only: true, original_request: @document, **@origin) unless @origin.empty?
             result.merge!(root_status)
             terminals = terminal_results
             reject!(reason: :terminal_result_ambiguous) if terminals.size > 1
@@ -52,15 +55,13 @@ module Legion
             @references.merge(success: false, status: 'unavailable', outcome: :unavailable, reason: :invalid_result_material)
           end
 
-          private
-
           def checked(result:, **)
             reject!(reason: result[:reason] || :result_unavailable) unless result[:success] == true
             result
           end
 
           def root_status(**)
-            saved = checked(result: @owner.saved_origin(**@references, task_context: @context))
+            saved = checked(result: @owner.saved_origin(**@references, task_context: @context, **@origin))
             association = saved[:association]
             return {} unless association
 
@@ -84,7 +85,7 @@ module Legion
             @document[:operations].filter_map do |operation_id, operation|
               next unless actions.include?(operation[:action]) && !operation[:next_stage]
 
-              effect = checked(result: @owner.effect(scope_ref: @request[:scope_ref], operation_id: operation_id.to_s, task_context: @context))
+              effect = checked(result: @owner.effect(scope_ref: @request[:scope_ref], operation_id: operation_id.to_s, task_context: @context, **@origin))
               next if pending.include?(effect[:state])
 
               reject!(reason: :effect_state_unavailable) unless effect[:state] == :completed
@@ -126,7 +127,7 @@ module Legion
             end
             reject!(reason: :assessment_unavailable) unless producers.size == 1
             operation_id, operation = producers.first
-            effect = checked(result: @owner.effect(scope_ref: @request[:scope_ref], operation_id: operation_id.to_s, task_context: @context))
+            effect = checked(result: @owner.effect(scope_ref: @request[:scope_ref], operation_id: operation_id.to_s, task_context: @context, **@origin))
             reject!(reason: :assessment_unavailable) unless effect[:state] == :completed
             evidence = @evidence.output(operation_id: operation_id.to_s, operation: operation, effect: effect, role: 'assessment')
             verify_assessment_identity(evidence: evidence)

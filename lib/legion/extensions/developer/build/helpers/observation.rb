@@ -4,6 +4,7 @@ require 'digest/sha2'
 require 'legion/extensions/exec/helpers/public_call'
 require 'legion/extensions/exec/helpers/public_python_call'
 require 'legion/extensions/developer/helpers/successor_input'
+require 'legion/extensions/developer/build/helpers/independent_inputs'
 
 module Legion
   module Extensions
@@ -54,9 +55,35 @@ module Legion
               @assignment = resolved.fetch(:assignment)
               @slot = @assignment.dig(:outputs, :observation)
               @owner.reject!(reason: :observation_contract_unavailable) unless @slot.is_a?(Hash) && @slot[:role] == 'observation'
-              @manifest = manifest_with_declared_bytes
-              @runtime = @assignment[:runtime]
+              if @assignment[:implementation_ref] || @assignment[:implementation_digest]
+                material = @owner.read_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id],
+                                                reference: @assignment[:implementation_ref], digest: @assignment[:implementation_digest],
+                                                role: 'implementation', task_context: @task_context)
+                @owner.reject!(reason: material[:reason]) unless material[:success]
+                @owner.reject!(reason: :digest_mismatch) unless Digest::SHA256.hexdigest(material[:material]) == @assignment[:implementation_digest]
+                implementation = json_load(material[:material])
+                @owner.reject!(reason: :implementation_contract_unavailable) unless implementation.is_a?(Hash) &&
+                                                                                    implementation[:scope_ref] == @arguments[:scope_ref]
+                @manifest, @runtime = implementation.values_at(:manifest, :runtime)
+              else
+                @manifest = manifest_with_declared_bytes
+                @runtime = @assignment[:runtime]
+              end
+              validate_independent_input
               @public_input = declared_public_input
+            end
+
+            def validate_independent_input(**)
+              return unless @assignment[:construction_policy] == 'independently_assessed'
+
+              original = @owner.resolve_request(project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref], task_context: @task_context)
+              @owner.reject!(reason: original[:reason]) unless original[:success]
+              projection = Legion::Extensions::Developer::Build::Helpers::IndependentInputs.new(
+                request: original, assignment: @assignment, owner: @owner, task_context: @task_context
+              )
+              evaluator = projection.verify
+              references = [@assignment[:public_input_ref], *Array(@assignment.dig(:exec_manifest, :entries)).map { |entry| entry[:material_ref] }]
+              projection.reject_contamination!(protected_refs: evaluator[:protected_refs], references: references)
             end
 
             def manifest_with_declared_bytes(**)

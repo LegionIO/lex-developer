@@ -50,8 +50,6 @@ module Legion
             result
           end
 
-          private
-
           def commit_document(operation:, original:, stage:, slot:, inherited:, **)
             document = operation.except(:input_ref, :materials).merge(
               schema: 1, project_ref: original[:project_ref], request_ref: original[:request_ref], request_revision: original[:request_revision],

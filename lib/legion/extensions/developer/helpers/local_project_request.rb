@@ -81,12 +81,12 @@ module Legion
             end
           end
 
-          def resolve_request(project_ref:, request_ref:, task_context: nil, **)
+          def resolve_request(project_ref:, request_ref:, task_context: nil, invocation_ref: nil, invocation_digest: nil, **)
             local_custody(task_context: task_context) do |owner_key|
               identifier(value: project_ref)
               identifier(value: request_ref)
-              row = Legion::Data::Model::Local::Developer::Request.resolve_record(owner_key: owner_key, project_ref: project_ref,
-                                                                                  request_ref: request_ref)
+              row = read_request_row(owner_key: owner_key, project_ref: project_ref, request_ref: request_ref,
+                                     task_context: task_context, invocation_ref: invocation_ref, invocation_digest: invocation_digest)
               local_projection(row: row)
             end
           end
@@ -109,11 +109,10 @@ module Legion
             end
           end
 
-          def saved_origin(project_ref:, request_ref:, task_context: nil, **)
+          def saved_origin(project_ref:, request_ref:, task_context: nil, invocation_ref: nil, invocation_digest: nil, **)
             local_custody(task_context: task_context) do |owner_key|
-              row = Legion::Data::Model::Local::Developer::Request.resolve_record(
-                owner_key: owner_key, project_ref: project_ref, request_ref: request_ref, task_context: task_context
-              )
+              row = read_request_row(owner_key: owner_key, project_ref: project_ref, request_ref: request_ref,
+                                     task_context: task_context, invocation_ref: invocation_ref, invocation_digest: invocation_digest)
               association = Legion::Data::Model::Local::Developer::Request.read_invocation_association(
                 owner_key: owner_key, invocation_ref: row[:id], invocation_digest: row[:request_digest]
               )
@@ -169,10 +168,10 @@ module Legion
             end
           end
 
-          def commit_initial_assignment(project_ref:, request_ref:, task_context: nil, **)
+          def commit_initial_assignment(project_ref:, request_ref:, task_context: nil, invocation_ref: nil, invocation_digest: nil, **)
             local_custody(task_context: task_context) do |owner_key|
-              row = Legion::Data::Model::Local::Developer::Request.resolve_record(owner_key: owner_key, project_ref: project_ref,
-                                                                                  request_ref: request_ref)
+              row = read_request_row(owner_key: owner_key, project_ref: project_ref, request_ref: request_ref,
+                                     task_context: task_context, invocation_ref: invocation_ref, invocation_digest: invocation_digest)
               declaration, operation = Legion::Extensions::Developer::Helpers::ProjectRequest.initial_assignment_declaration(request: row[:request])
               assignment = Legion::Extensions::Developer::Helpers::ProjectRequest.initial_assignment_document(
                 row: row, operation_id: declaration[:operation_id], operation: operation
@@ -188,10 +187,10 @@ module Legion
             end
           end
 
-          def initial_assignment(project_ref:, request_ref:, task_context: nil, **)
+          def initial_assignment(project_ref:, request_ref:, task_context: nil, invocation_ref: nil, invocation_digest: nil, **)
             local_custody(task_context: task_context) do |owner_key|
-              row = Legion::Data::Model::Local::Developer::Request.resolve_record(owner_key: owner_key, project_ref: project_ref,
-                                                                                  request_ref: request_ref)
+              row = read_request_row(owner_key: owner_key, project_ref: project_ref, request_ref: request_ref,
+                                     task_context: task_context, invocation_ref: invocation_ref, invocation_digest: invocation_digest)
               declaration, operation = Legion::Extensions::Developer::Helpers::ProjectRequest.initial_assignment_declaration(request: row[:request])
               material = Legion::Data::Model::Local::Developer::Material.read_record(
                 owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], reference: operation[:input_ref], role: 'assignment'
@@ -201,11 +200,10 @@ module Legion
             end
           end
 
-          def admission_receipt(project_ref:, request_ref:, task_context: nil, **)
+          def admission_receipt(project_ref:, request_ref:, task_context: nil, invocation_ref: nil, invocation_digest: nil, **)
             local_custody(task_context: task_context) do |owner_key|
-              row = Legion::Data::Model::Local::Developer::Request.resolve_record(
-                owner_key: owner_key, project_ref: project_ref, request_ref: request_ref
-              )
+              row = read_request_row(owner_key: owner_key, project_ref: project_ref, request_ref: request_ref,
+                                     task_context: task_context, invocation_ref: invocation_ref, invocation_digest: invocation_digest)
               declaration, = Legion::Extensions::Developer::Helpers::ProjectRequest.initial_assignment_declaration(request: row[:request])
               assignment = initial_assignment_receipt(row: row, owner_key: owner_key, declaration: declaration)
               materials = declared_material_receipts(row: row, owner_key: owner_key)
@@ -246,9 +244,13 @@ module Legion
             end
           end
 
-          def read_material(scope_ref:, operation_id:, reference:, digest:, role:, task_context:, **)
+          def read_material(scope_ref:, operation_id:, reference:, digest:, role:, task_context:, **options)
+            invocation_ref = options[:invocation_ref]
+            invocation_digest = options[:invocation_digest]
             local_custody(task_context: task_context) do |owner_key|
-              row, operation = local_operation_record(owner_key: owner_key, scope_ref: scope_ref, operation_id: operation_id)
+              reject!(reason: :archive_material_digest_required) if (invocation_ref || invocation_digest) && digest.nil?
+              row, operation = local_operation_record(owner_key: owner_key, scope_ref: scope_ref, operation_id: operation_id,
+                                                      task_context: task_context, invocation_ref: invocation_ref, invocation_digest: invocation_digest)
               references = [operation[:input_ref], *operation.fetch(:materials, []), *operation.fetch(:outputs, {}).values.map { |slot| slot[:reference] }]
               reject!(reason: :invalid_manifest) unless references.include?(reference)
               material = Legion::Data::Model::Local::Developer::Material.read_record(
@@ -259,9 +261,10 @@ byte_length: material[:byte_length] }.merge(initial_material_source(row: row, re
             end
           end
 
-          def effect(scope_ref:, operation_id:, task_context:, **)
+          def effect(scope_ref:, operation_id:, task_context:, invocation_ref: nil, invocation_digest: nil, **)
             local_custody(task_context: task_context) do |owner_key|
-              row, = local_operation_record(owner_key: owner_key, scope_ref: scope_ref, operation_id: operation_id)
+              row, = local_operation_record(owner_key: owner_key, scope_ref: scope_ref, operation_id: operation_id,
+                                            task_context: task_context, invocation_ref: invocation_ref, invocation_digest: invocation_digest)
               record = Legion::Data::Model::Local::Developer::Effect.read_record(
                 owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], operation_id: operation_id
               )
@@ -543,10 +546,28 @@ byte_length: material[:byte_length] }.merge(initial_material_source(row: row, re
             end
           end
 
-          def local_operation_record(owner_key:, scope_ref:, operation_id:, **)
+          def read_request_row(owner_key:, project_ref: nil, request_ref: nil, scope_ref: nil, task_context: nil,
+                               invocation_ref: nil, invocation_digest: nil, **)
+            if invocation_ref || invocation_digest
+              Legion::Extensions::Developer::Helpers::ProjectRequest.origin_references(
+                origin: { invocation_ref: invocation_ref, invocation_digest: invocation_digest }
+              )
+              row = Legion::Data::Model::Local::Developer::Request.reopen(owner_key: owner_key, invocation_ref: invocation_ref,
+                                                                          invocation_digest: invocation_digest)
+              expected = { project_ref: project_ref, request_ref: request_ref, scope_ref: scope_ref }.compact
+              reject!(reason: :origin_conflict) unless expected.all? { |key, value| row[key] == value }
+              row
+            else
+              Legion::Data::Model::Local::Developer::Request.resolve_record(owner_key: owner_key, project_ref: project_ref, request_ref: request_ref,
+                                                                            scope_ref: scope_ref, task_context: task_context)
+            end
+          end
+
+          def local_operation_record(owner_key:, scope_ref:, operation_id:, task_context: nil, invocation_ref: nil, invocation_digest: nil, **)
             identifier(value: scope_ref)
             identifier(value: operation_id)
-            row = Legion::Data::Model::Local::Developer::Request.resolve_record(owner_key: owner_key, scope_ref: scope_ref)
+            row = read_request_row(owner_key: owner_key, scope_ref: scope_ref, task_context: task_context,
+                                   invocation_ref: invocation_ref, invocation_digest: invocation_digest)
             operation = row[:request].fetch(:operations)[operation_id.to_sym]
             reject!(reason: :invalid_manifest) unless operation.is_a?(Hash)
 

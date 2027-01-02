@@ -129,6 +129,33 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       expect(owner.read_material(**read)).to include(success: false, reason: :source_provenance_unavailable)
     end
 
+    it 'reopens the exact archived revision for recovery without substituting the latest pair or writing effects' do
+      first = owner.record_request(project_ref: request[:project_ref], request_ref: request[:request_ref], revision: 1, request: request,
+                                   expected_revision: nil, initial_materials: initial_materials, task_context: context)
+      owner.commit_initial_assignment(project_ref: request[:project_ref], request_ref: request[:request_ref], task_context: context,
+                                      **first.slice(:invocation_ref, :invocation_digest))
+      revised = request.merge(request_revision: 2, scope_ref: 'local-scope-r2')
+      second = owner.record_request(project_ref: revised[:project_ref], request_ref: revised[:request_ref], revision: 2, request: revised,
+                                    expected_revision: 1, initial_materials: initial_materials, task_context: context)
+      owner.commit_initial_assignment(project_ref: revised[:project_ref], request_ref: revised[:request_ref], task_context: context,
+                                      **second.slice(:invocation_ref, :invocation_digest))
+      arguments = { project_ref: request[:project_ref], request_ref: request[:request_ref], task_context: context }
+      expect(Legion::Extensions::Developer::Helpers::RequestStatus.read(**arguments))
+        .to include(success: false, reason: :request_revision_ambiguous)
+      recovered = Legion::Extensions::Developer::Helpers::RequestStatus.read(**arguments, **first.slice(:invocation_ref, :invocation_digest))
+      expect(recovered).to include(success: true, recovery_only: true, request_revision: 1, request_digest: first[:request_digest],
+                                   scope_ref: request[:scope_ref], original_request: request)
+      expect(Legion::Extensions::Developer::Helpers::RequestStatus.read(**arguments, request_ref: 'different-request',
+                                                                                     **first.slice(:invocation_ref, :invocation_digest)))
+        .to include(success: false, reason: :origin_conflict)
+      material = owner.read_material(scope_ref: request[:scope_ref], operation_id: 'local-root', reference: 'source-local',
+                                     digest: request[:materials].first[:sha256], role: 'source', task_context: context,
+                                     **first.slice(:invocation_ref, :invocation_digest))
+      expect(material).to include(success: true, material: source)
+      expect(Legion::Data::Model::Local::Developer::Request.on.count).to eq(2)
+      expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(0)
+    end
+
     it 'projects a content-free owner-scoped initial assignment and declared material receipt' do
       owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
                            expected_revision: nil, initial_materials: initial_materials, task_context: context)
