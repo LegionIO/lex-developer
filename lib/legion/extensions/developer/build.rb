@@ -16,7 +16,14 @@ module Legion
         extend Legion::Extensions::Core if defined?(Legion::Extensions::Core)
 
         def self.default_settings(**)
-          { service_enabled: false }
+          { service_enabled: true }
+        end
+
+        # Build is a bundled Developer component, but Core's generic namespace
+        # boundary list does not treat Build as a root boundary. Point runner
+        # discovery at this component directory rather than Developer root.
+        def self.extension_path(**)
+          ::File.join(Legion::Extensions::Developer.extension_path, 'build')
         end
 
         def self.enabled?(**)

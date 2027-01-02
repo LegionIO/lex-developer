@@ -61,6 +61,32 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
                            outcome: :unavailable, reason: :initial_assignment_unavailable)
     end
 
+    it 'persists a server-resolved natural destination instead of caller numeric identity' do
+      natural = { request_revision: 1, operations: { 'construct-local': { destination: { runner_class: 'Example::Construction', function: 'construct' } } } }
+      resolved = {
+        request_revision: 1,
+        operations:       {
+          'construct-local': {
+            destination:            { function_id: 27 },
+            destination_resolution: { schema: 1, runner_class: 'Example::Construction', function: 'construct', function_id: 27,
+                                      runner_id: 26, namespace: 'Example::Construction', resolution_digest: 'c' * 64 }
+          }
+        }
+      }
+      expect(Legion::Extensions::Developer::Helpers::DestinationResolver).to receive(:resolve)
+        .with(request: natural, task_context: context).and_return(success: true, request: resolved)
+      expect(owner).to receive(:declared_initial_assignment).with(project_ref: 'project-1', request_ref: 'request-1', request: resolved,
+                                                                  task_context: context).and_return(success: true)
+      expect(owner).to receive(:record_request).with(project_ref: 'project-1', request_ref: 'request-1', revision: 1, request: resolved,
+                                                     expected_revision: nil, initial_materials: [], task_context: context).and_return(admitted)
+      expect(owner).to receive(:commit_initial_assignment).and_return(assignment)
+      expect(owner).to receive(:initial_assignment).and_return(assignment)
+
+      result = described_class.submit(project_ref: 'project-1', request_ref: 'request-1', request: natural)
+
+      expect(result).to eq(admitted.merge(status: 'task.completed', outcome: :admitted, task_id: 81))
+    end
+
     it 'returns the declared four-reference input only after Tasker proves its installed relationship' do
       allow(owner).to receive(:resolve_request).and_return(admitted)
       allow(owner).to receive(:initial_assignment).and_return(assignment)

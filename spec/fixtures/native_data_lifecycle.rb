@@ -121,7 +121,7 @@ module DeveloperDataLifecycleFixture
     check(value: Legion::Mode.current == (phase == 'write' ? :infra : :agent), message: 'native owner used an unexpected process mode')
     Legion::Data.setup_global
     Legion::Extensions::Developer.build_settings
-    check(value: Legion::Extensions::Developer.settings[:custody][:enabled] == false, message: 'custody autoactivated before native owner startup')
+    check(value: Legion::Extensions::Developer.settings[:custody][:enabled] == true, message: 'custody default did not activate before native owner startup')
     Legion::Extensions::Developer.build_data
     check(value:   Legion::Extensions::Developer::Data.models_class.equal?(Legion::Extensions::Developer::Data::Model),
           message: 'native default model namespace changed')
@@ -129,14 +129,15 @@ module DeveloperDataLifecycleFixture
               Legion::Extensions::Developer::Data::Model::DeveloperMaterial.table_name,
               Legion::Extensions::Developer::Data::Model::DeveloperEffect.table_name]
     check(value: tables == %i[developer_requests developer_materials developer_effects], message: 'native Developer table identities changed')
-    check(value:   Legion::Extensions::Developer.settings[:custody][:enabled] == false && !Legion::Extensions::Developer.data_required?,
-          message: 'native owner startup autoactivated custody')
+    check(value:   Legion::Extensions::Developer.settings[:custody][:enabled] == true && Legion::Extensions::Developer.data_required?,
+          message: 'native owner startup did not retain default custody')
     catalog = Legion::Data::Model::Extension[namespace: 'Legion::Extensions::Developer']
     check(value: catalog && catalog[:schema_version] == 1, message: 'native catalog migration identity missing')
     check(value: Legion::Extensions::Developer::Data::Model::DeveloperRequest.available?, message: 'native owner bound another store')
-    unavailable = Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1',
-                                                                                task_context: context(tenant_id: 'tenant-a'))
-    check(value: unavailable[:reason] == :custody_unavailable, message: 'disabled custody read did not hold')
+    before_missing_read = record_counts
+    Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1',
+                                                                  task_context: context(tenant_id: 'tenant-a'))
+    check(value: record_counts == before_missing_read, message: 'default custody synthesized missing material')
     record_counts
   end
 
@@ -149,6 +150,11 @@ module DeveloperDataLifecycleFixture
       Legion::Settings::DeepMerge.deep_merge(previous_data, data.merge(models: { loaded: false }, migrations: { ran: false }))
     Legion::Settings.with_overlay(extensions: { developer: Legion::Extensions::Developer.default_settings }) do
       counts = prepare_owner(phase: phase)
+      Legion::Settings.with_overlay(extensions: { developer: { custody: { enabled: false } } }) do
+        unavailable = Legion::Extensions::Developer::Helpers::ProjectRequest.effect(scope_ref: 'scope-1', operation_id: 'observe-1',
+                                                                                    task_context: context(tenant_id: 'tenant-a'))
+        check(value: unavailable[:reason] == :custody_unavailable, message: 'explicit false custody override did not hold')
+      end
       Legion::Settings.with_overlay(extensions: { developer: { custody: { enabled: true } } }) do
         if phase == 'write'
           check(value: counts == [0, 0, 0], message: 'disabled startup created project records')
@@ -158,7 +164,7 @@ module DeveloperDataLifecycleFixture
           read_records(records: Legion::JSON.load(File.binread(identity_path)))
         end
       end
-      check(value: Legion::Extensions::Developer.settings[:custody][:enabled] == false, message: 'explicit test overlay escaped its scope')
+      check(value: Legion::Extensions::Developer.settings[:custody][:enabled] == true, message: 'explicit test overlay escaped its scope')
       check(value: record_counts == [4, 6, 2], message: 'native record identity set changed')
       check(value: Legion::Extensions::Developer.instance_variable_get(:@actors).nil?, message: 'data-only owner started actors')
       check(value: Legion::Settings[:transport][:connected] != true, message: 'data-only owner started transport')
