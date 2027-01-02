@@ -110,11 +110,20 @@ module Legion
                                                                                        operations: value[:operations])
             end
             material_declarations(value: value.fetch(:materials, []), max_entries: max_entries)
+            initial_outputs_absent(request: value)
             manifest(value: value[:source_manifest], max_entries: max_entries) if value.key?(:source_manifest)
             edits(value: value[:permitted_edits], max_entries: max_entries) if value.key?(:permitted_edits)
             source_contract(value: value) if value.key?(:source_manifest) || value.key?(:permitted_edits)
             strategy(value: value[:strategy], max_entries: max_entries) if value.key?(:strategy)
             bytes(value: value)
+          end
+
+          def initial_outputs_absent(request:, **)
+            initial_refs = request.fetch(:materials, []).map { |item| item[:reference] }
+            reserved = request[:operations].values.flat_map do |operation|
+              [operation[:effect_receipt_ref], *operation[:outputs].values.map { |item| item[:reference] }]
+            end
+            reject! if initial_refs.intersect?(reserved)
           end
 
           def operations(value:, max_entries:, **)

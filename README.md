@@ -568,3 +568,18 @@ callable return, while submission/conformance and remote consumption remain unkn
 Matching source ranges therefore remain an inspectable unknown observation, with no
 fresh-use credit. Cache replay never establishes fresh context consumption. Ordinary
 authoring remains available while stronger evidence is absent.
+
+For an ordinary observed String used as context, predeclare `observe.outputs.context`
+with role `context`, expected absence and a byte budget. The following operation declares
+`context_projection: { schema: 1, label:, required:, max_bytes: }`. Observe stores the exact
+UTF-8 `observation.output` bytes only after matching `raw_string_sha256`; its original
+completed effect adds the genuine acknowledgement under `observed_result.context_output`.
+The normal committed successor assignment receives a schema-1 `context` document pointing
+to that raw material. Its lineage preserves actual producer/task, public input pair,
+raw output pair, full observation material pair, and separate raw/serialized/source-set/
+implementation/execution commitments where present. The enclosing observation JSON is
+never used as the relevant-file text. Replay reopens the same output and assignment;
+non-String, over-budget or unverifiable output does not route a successful empty input.
+Initial materials cannot preseed declared output/effect references. Generic initial
+input materials remain supported. Unknown/replayed context observations retain their
+original receipt identity; they never gain fresh-use credit.

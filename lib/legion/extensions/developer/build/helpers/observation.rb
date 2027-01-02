@@ -5,6 +5,7 @@ require 'legion/extensions/exec/helpers/public_call'
 require 'legion/extensions/exec/helpers/public_python_call'
 require 'legion/extensions/developer/helpers/successor_input'
 require 'legion/extensions/developer/build/helpers/independent_inputs'
+require 'legion/extensions/developer/build/helpers/context_projection'
 
 module Legion
   module Extensions
@@ -28,14 +29,24 @@ module Legion
               @owner.reject!(reason: @prior[:reason]) unless @prior[:success]
               acknowledgement = @prior[:state] == :absent ? publish_observation : recover_acknowledgement
               validate_acknowledgement(acknowledgement: acknowledgement)
-              submit_observation_effect(acknowledgement: acknowledgement) unless @prior[:state] == :completed
               observation = read_observation(acknowledgement: acknowledgement)
+              project_context(envelope: observation)
+              submit_observation_effect(acknowledgement: acknowledgement) unless @prior[:state] == :completed
               complete_observation_effect(acknowledgement: acknowledgement) unless @prior[:state] == :completed
               result = completed(observation: observation, acknowledgement: acknowledgement)
+              return result.merge(success: false, status: 'task.skipped', reason: @context_error) if @context_error
+
               observations = Array(@assignment[:observation_refs]) + [{ reference: acknowledgement[:reference], digest: acknowledgement[:digest] }]
+              additions = { observation_refs: observations }
+              if @context_material && @context_specification
+                additions[:context] = Legion::Extensions::Developer::Build::Helpers::ContextProjection.build(
+                  specification: @context_specification, assignment: @assignment, acknowledgement: @context_material,
+                  observation_acknowledgement: acknowledgement, envelope: observation, task_context: @task_context
+                )
+              end
               successor = Legion::Extensions::Developer::Helpers::SuccessorInput.new(
                 owner: @owner, assignment: @assignment, arguments: @arguments, task_context: @task_context, effect: @prior[:receipt],
-                additions: { observation_refs: observations }
+                additions: additions
               ).commit
               successor[:next] ? result.merge(next: successor[:next]) : result
             rescue Legion::Extensions::Developer::Helpers::ProjectSchema::Invalid => e
@@ -71,6 +82,69 @@ module Legion
               end
               validate_independent_input
               @public_input = declared_public_input
+              prepare_context_contract
+            end
+
+            def prepare_context_contract(**)
+              @context_slot = @assignment.dig(:outputs, :context)
+              stage = @assignment[:next_stage]
+              return unless @context_slot || stage
+
+              if stage
+                original = @owner.resolve_request(project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref], task_context: @task_context)
+                @owner.reject!(reason: original[:reason]) unless original[:success]
+                consumer = original[:request].fetch(:operations)[stage.to_sym]
+                @context_specification = consumer && consumer[:context_projection]
+              end
+              return unless @context_slot || @context_specification
+
+              valid = @context_slot.is_a?(Hash) && @context_slot[:role] == 'context' && @context_slot[:expected_absence] == true
+              @owner.reject!(reason: :context_contract_unavailable) unless valid
+              return unless @context_specification
+
+              Legion::Extensions::Developer::Build::Helpers::ContextProjection.validate(specification: @context_specification)
+            end
+
+            def project_context(envelope:, **)
+              return unless @context_slot
+
+              output = envelope.dig(:observation, :output)
+              raw_digest = envelope.dig(:observation, :raw_string_sha256)
+              unless output.is_a?(String) && output.encoding == Encoding::UTF_8 && output.valid_encoding? && Digest::SHA256.hexdigest(output) == raw_digest
+                @context_error = :context_output_unsupported
+                return
+              end
+              if output.bytesize > @context_slot[:max_bytes] || (@context_specification && output.bytesize > @context_specification[:max_bytes])
+                @context_error = :context_limit
+                return
+              end
+              if @prior[:state] == :completed
+                restore_context_output(output: output, raw_digest: raw_digest)
+              else
+                commit_context_output(output: output, raw_digest: raw_digest)
+              end
+            end
+
+            def restore_context_output(output:, raw_digest:, **)
+              original = @prior.dig(:receipt, :payload, :observed_result, :context_output)
+              unless original.is_a?(Hash) && original[:reference] == @context_slot[:reference] && original[:digest] == raw_digest
+                @context_error = :context_publication_unverified
+                return
+              end
+              material = @owner.read_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id],
+                                              reference: original[:reference], digest: original[:digest], role: 'context', task_context: @task_context)
+              valid = material[:success] && material[:material].b == output.b && material[:material].bytesize == original[:byte_length]
+              @context_error = :context_publication_unverified unless valid
+              @context_material = original if valid
+            end
+
+            def commit_context_output(output:, raw_digest:, **)
+              committed = @owner.commit_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], role: 'context',
+                                                 bytes: output, expected_absence: @context_slot[:expected_absence], task_context: @task_context)
+              valid = committed[:success] && committed[:reference] == @context_slot[:reference] && committed[:digest] == raw_digest &&
+                      committed[:byte_length] == output.bytesize
+              @context_error = committed[:reason] || :context_publication_uncertain unless valid
+              @context_material = committed.slice(:success, :reference, :digest, :byte_length) if valid
             end
 
             def validate_independent_input(**)
@@ -162,7 +236,9 @@ module Legion
 
             def complete_observation_effect(acknowledgement:, **)
               change_effect(state: :completed, acknowledgement: acknowledgement)
-              @owner.reject!(reason: :effect_conflict) unless @prior[:receipt]&.dig(:payload, :observed_result) == acknowledgement
+              expected = acknowledgement.slice(:success, :reference, :digest, :byte_length)
+              expected[:context_output] = @context_material if @context_material
+              @owner.reject!(reason: :effect_conflict) unless @prior[:receipt]&.dig(:payload, :observed_result) == expected
             end
 
             def change_effect(state:, acknowledgement:, **)
@@ -184,9 +260,11 @@ module Legion
                 request[:tenant_id] = @task_context[:tenant_id]
                 effect[:root_task_id] = @task_context[:master_id] || @task_context[:task_id]
               end
+              observed = acknowledgement ? acknowledgement.slice(:success, :reference, :digest, :byte_length) : {}
+              observed[:context_output] = @context_material if @context_material
               { schema: 1, action: @assignment[:action], destination: @assignment[:destination], request: request,
                 input: { reference: @arguments[:input_ref], digest: @arguments[:input_digest] }, effect: effect,
-                observed_result: acknowledgement ? acknowledgement.slice(:success, :reference, :digest, :byte_length) : {} }
+                observed_result: observed }
             end
 
             def read_observation(acknowledgement:, **)

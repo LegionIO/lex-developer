@@ -315,8 +315,21 @@ module Legion
               candidate = Legion::Extensions::Developer::Helpers::ProjectSchema.json_load(bytes)
               @owner.reject!(reason: :effect_conflict) unless candidate.is_a?(Hash) && candidate[:claim] == 'project_candidate' &&
                                                               candidate[:operation_id] == @arguments[:operation_id]
+              restore_context(candidate: candidate)
               restore_implementation(candidate: candidate)
               candidate
+            end
+
+            def restore_context(candidate:, **)
+              reference, digest = candidate.values_at(:consumed_context_ref, :consumed_context_digest)
+              return if reference.nil? && digest.nil?
+
+              @owner.reject!(reason: :consumed_context_contract_unavailable) unless reference.is_a?(String) && @owner.digest?(value: digest)
+              material = @owner.read_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], reference: reference,
+                                              digest: digest, role: 'consumed_context', task_context: @task_context)
+              @owner.reject!(reason: material[:reason]) unless material[:success]
+              @owner.reject!(reason: :digest_mismatch) unless Digest::SHA256.hexdigest(material[:material]) == digest
+              @consumed_context_receipt = { reference: reference, digest: digest, byte_length: material[:material].bytesize }
             end
 
             def restore_implementation(candidate:, **)

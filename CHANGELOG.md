@@ -3,6 +3,7 @@
 ## [0.1.18] - 2027-01-02
 
 ### Added
+- Project an actual observed UTF-8 String into a predeclared ordinary context material and normal successor context descriptor with separate raw/output/observation provenance; enclosing observation JSON never becomes source text.
 - Commit actual edited source bytes as a declared static Exec implementation material, retaining original parent vector and distinct implementation/source-set commitments without execution.
 - Preserve actual original recording-task provenance for declared initial materials through nullable additive Request metadata; historical unknown sources remain unverified.
 - Expose immutable terminal result and optional independent assessment evidence through the read-only RequestStatus helper used by Requests.status, refusing mismatched effect, assignment, or material lineage.

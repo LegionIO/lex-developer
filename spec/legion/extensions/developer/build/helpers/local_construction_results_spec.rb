@@ -246,8 +246,9 @@ RSpec.describe 'LOCAL Developer Construction and Results' do
                          entry: 'lib/local_example.rb', receiver: 'LocalExample', method: 'value', calling_convention: 'keyword', dependencies: [] },
         context:       { schema: 1, required: true, max_bytes: 4096, items: [{ label: 'lib/local_example.rb', reference: 'source-local', role: 'source',
                                                                      digest: Digest::SHA256.hexdigest(source), byte_length: source.bytesize }] },
-        outputs:       { candidate:      { reference: 'candidate-local', role: 'candidate', max_bytes: 32_768, expected_absence: true },
-                         implementation: { reference: 'implementation-local', role: 'implementation', max_bytes: 65_536, expected_absence: true } }
+        outputs:       { candidate:        { reference: 'candidate-local', role: 'candidate', max_bytes: 32_768, expected_absence: true },
+                         implementation:   { reference: 'implementation-local', role: 'implementation', max_bytes: 65_536, expected_absence: true },
+                         consumed_context: { reference: 'context-receipt-local', role: 'consumed_context', max_bytes: 65_536, expected_absence: true } }
       )
       request = request.merge(operations: { 'construct-local': operation })
       assignment = record_request(request: request, materials: [{ reference: 'source-local', role: 'source', bytes: source }])
@@ -260,7 +261,10 @@ RSpec.describe 'LOCAL Developer Construction and Results' do
         replay = with_task_context(context) { Legion::Extensions::Developer::Build::Runners::Construction.construct(**arguments) }
         expect(first).to include(success: true, implementation_ref: 'implementation-local', implementation_digest: be_a(String))
         expect(replay).to include(first.slice(:candidate_ref, :candidate_digest, :implementation_ref, :implementation_digest,
-                                              :implementation_source_set_digest))
+                                              :implementation_source_set_digest, :consumed_context_ref, :consumed_context_digest))
+        context_receipt = owner.read_material(scope_ref: request[:scope_ref], operation_id: 'construct-local', reference: first[:consumed_context_ref],
+                                              digest: first[:consumed_context_digest], role: 'consumed_context', task_context: context)
+        expect(Legion::JSON.load(context_receipt[:material]).dig(:consumption, :state)).to eq('unknown')
         expect(Legion::LLM).to have_received(:chat).once
         material = owner.read_material(scope_ref: request[:scope_ref], operation_id: 'construct-local', reference: first[:implementation_ref],
                                        digest: first[:implementation_digest], role: 'implementation', task_context: context)
@@ -273,6 +277,73 @@ RSpec.describe 'LOCAL Developer Construction and Results' do
         expect(document).not_to have_key(:execution)
         expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(1)
       end
+    end
+  end
+
+  it 'projects a real observed String as ordinary source context and records unknown use honestly' do
+    skip 'native manifest isolation is unavailable' unless Legion::Extensions::Exec::Helpers::IsolatedProcess.sandbox_available?
+    producer = <<~'RUBY'
+      module ContextProducer
+        def self.call(value:)
+          "Context こんにちは: #{value}\n"
+        end
+      end
+    RUBY
+    public_input = '{"value":7}'
+    raw = "Context こんにちは: 7\n"
+    digest = Digest::SHA256.hexdigest(producer)
+    manifest = { schema_version: 1, entries: [{ path: 'producer.rb', role: 'source', mode: 0o644, byte_length: producer.bytesize,
+                                                sha256: digest, material_ref: 'producer-source' }],
+                 entry: 'producer.rb', receiver: 'ContextProducer', method: 'call', calling_convention: 'keyword', dependencies: [] }
+    manifest[:source_set_digest] = Legion::Extensions::Exec::Helpers::SourceManifest.new(document: manifest).source_set_digest
+    runtime = Legion::Extensions::Exec::Helpers::PublicCall.new.configured_runtime
+    request = construct_request
+    construct = request[:operations].fetch(:'construct-local').except(:next_stage).merge(
+      context_projection: { schema: 1, label: 'producer:ordinary-context', max_bytes: 4096, required: true },
+      outputs:            { candidate:        { reference: 'candidate-local', role: 'candidate', max_bytes: 32_768, expected_absence: true },
+                            consumed_context: { reference: 'consumption-local', role: 'consumed_context', max_bytes: 32_768, expected_absence: true } },
+      materials:          %w[source-local raw-context]
+    )
+    observe = { action: 'observe', destination: { function_id: 18 }, input_ref: 'observe-input', effect_receipt_ref: 'observe-effect',
+                exec_manifest: manifest, runtime: runtime, public_input_ref: 'producer-input', public_input_digest: Digest::SHA256.hexdigest(public_input),
+                materials: %w[producer-source producer-input], next_stage: 'construct-local',
+                outputs: { observation: { reference: 'producer-observation', role: 'observation', max_bytes: 65_536, expected_absence: true },
+                           context:     { reference: 'raw-context', role: 'context', max_bytes: 4096, expected_absence: true },
+                           next_input:  { reference: 'construct-input-local', role: 'assignment', max_bytes: 16_384, expected_absence: true } } }
+    extra = [{ reference: 'producer-source', role: 'source', bytes: producer }, { reference: 'producer-input', role: 'public_input', bytes: public_input }]
+    request = request.merge(initial_assignment: { operation_id: 'observe-local', max_bytes: 16_384 },
+                            materials:          request[:materials] + extra.map do |item|
+                              item.slice(:reference, :role).merge(byte_length: item[:bytes].bytesize,
+                                                                  sha256:      Digest::SHA256.hexdigest(item[:bytes]))
+                            end,
+                            operations:         { 'observe-local': observe, 'construct-local': construct })
+    observer_context = context.merge(function_id: 18)
+    assignment = record_request(request: request, materials: [{ reference: 'source-local', role: 'source', bytes: source }] + extra,
+                                task_context: observer_context)
+    Legion::Settings.with_overlay(extensions: { exec: Legion::Extensions::Exec.default_settings }) do
+      observed = with_task_context(observer_context) do
+        Legion::Extensions::Developer::Build::Runners::Construction.observe(**assignment.slice(:scope_ref, :operation_id, :input_ref, :input_digest))
+      end
+      expect(observed).to include(success: true, outcome: :observed)
+      expect(observed[:effect].dig(:payload, :observed_result, :context_output, :digest)).to eq(Digest::SHA256.hexdigest(raw))
+      receipt = owner.admission_receipt(project_ref: request[:project_ref], request_ref: request[:request_ref], task_context: observer_context)
+      input = receipt.dig(:receipt, :result_assignments).find { |item| item[:operation_id] == 'construct-local' }
+      reply = synthetic_model_reply
+      reply.message[:content] = Legion::JSON.dump({ format: 'whole_file', edits: [{ path: 'lib/local_example.rb', before: source, after: revised }] })
+      expect(Legion::LLM).to receive(:chat) do |message:, **|
+        expect(message.b).to include(raw.b)
+        expect(message).not_to include('"execution":')
+        reply
+      end
+      built = with_task_context(context.merge(task_id: 102)) do
+        Legion::Extensions::Developer::Build::Runners::Construction.construct(**input.slice(:scope_ref, :operation_id, :input_ref, :input_digest))
+      end
+      expect(built).to include(success: true, candidate_ref: 'candidate-local')
+      use = owner.read_material(scope_ref: request[:scope_ref], operation_id: 'construct-local', reference: built[:consumed_context_ref],
+                                digest: built[:consumed_context_digest], role: 'consumed_context', task_context: context.merge(task_id: 102))
+      record = Legion::JSON.load(use[:material])
+      expect(record.dig(:consumption, :state)).to eq('unknown')
+      expect(record.dig(:consumption, :items, 0, :lineage, :raw_string_sha256)).to eq(Digest::SHA256.hexdigest(raw))
     end
   end
 
