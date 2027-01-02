@@ -9,6 +9,7 @@
 - Package the inactive `developer.construct.v1` Loader manifest for persisted Requests-to-Construction and Construction-to-Factory Receipt edges, retaining server-selected LOCAL dispatch and fleet queue delivery outside the manifest.
 - Persist immutable fleet and LOCAL origin associations for the optional Host/Tasker project-chain admission path, retaining unbound LOCAL Requests as standalone custody.
 - Use the generic Host owner preflight from an unbound LOCAL `Requests.submit` to freeze a server-derived origin association and submit one idempotent bound root without caller routing metadata.
+- Return content-free LOCAL owner-admission mode/reason fields so unavailable preflight fallback is distinguishable from a persisted bound root.
 
 ### Changed
 - Project the verified construction policy on Requests admission and permit a Host-validated persisted LOCAL relationship context to expose a Tasker-proven next input without accepting caller lineage.

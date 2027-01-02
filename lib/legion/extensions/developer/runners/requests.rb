@@ -25,6 +25,7 @@ module Legion
                          request_digest: { type: :string, nullable: true }, scope_ref: { type: :string, nullable: true },
                          construction_policy: { type: :string, nullable: true },
                          task_id: { type: :integer, nullable: true }, root_task_id: { type: :integer, nullable: true },
+                         admission_mode: { type: :string, nullable: true }, admission_reason: { type: :string, nullable: true },
                          next: { type: :hash, nullable: true }, reason: { type: :string, nullable: true }
                        },
                        entry_binding: {
@@ -151,10 +152,12 @@ module Legion
             end
           end
 
-          def admitted_result(admitted:, assignment:, task_context:, local:, **)
+          def admitted_result(admitted:, assignment:, task_context:, local:, admission_mode: nil, admission_reason: nil, **)
             result = admitted.slice(:project_ref, :request_ref, :request_revision, :request_digest, :scope_ref)
                              .merge(success: true, status: 'task.completed', outcome: :admitted, task_id: task_context[:task_id])
             result[:construction_policy] = assignment[:construction_policy] if assignment[:construction_policy]
+            result[:admission_mode] = admission_mode if admission_mode
+            result[:admission_reason] = admission_reason.to_s if admission_reason
             next_input = native_next(assignment: assignment, task_context: task_context) if !local || local_bound_operation?(task_context: task_context)
             next_input ? result.merge(next: next_input) : result
           end
@@ -169,6 +172,11 @@ module Legion
             )
             if admission.nil?
               admitted_result(admitted: admitted, assignment: assignment, task_context: task_context, local: local_owner?(owner: owner))
+            elsif admission[:standalone] == true
+              admitted_result(
+                admitted: admitted, assignment: assignment, task_context: task_context, local: true,
+                admission_mode: 'local_standalone', admission_reason: admission[:reason]
+              )
             elsif admission[:success] == true
               owner_admitted_result(admitted: admitted, admission: admission, task_context: task_context)
             else
@@ -186,7 +194,7 @@ module Legion
             args = { project_ref: project_ref, request_ref: request_ref }
             origin = admitted.slice(:invocation_ref, :invocation_digest)
             prepared = prepare_admitted_local_root(args: args, origin: origin)
-            return if standalone_preflight_unavailable?(prepared: prepared)
+            return { success: false, standalone: true, reason: prepared[:reason] } if standalone_preflight_unavailable?(prepared: prepared)
 
             if prepared[:success] == true
               admission_origin = local_origin(admitted: admitted, prepared: prepared, args: args)
@@ -259,7 +267,7 @@ module Legion
           def owner_admitted_result(admitted:, admission:, task_context:, **)
             admitted.slice(:project_ref, :request_ref, :request_revision, :request_digest, :scope_ref)
                     .merge(success: true, status: 'task.completed', outcome: :admitted, task_id: task_context[:task_id],
-                           root_task_id: admission[:root_task_id])
+                           root_task_id: admission[:root_task_id], admission_mode: 'local_bound_root')
           end
 
           def native_next(assignment:, task_context:, **)

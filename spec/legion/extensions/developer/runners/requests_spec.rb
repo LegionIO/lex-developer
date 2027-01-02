@@ -32,6 +32,8 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
       )
       expect(described_class.definition_for(:submit).dig(:outputs, :construction_policy)).to eq(type: :string, nullable: true)
       expect(described_class.definition_for(:submit).dig(:outputs, :root_task_id)).to eq(type: :integer, nullable: true)
+      expect(described_class.definition_for(:submit).dig(:outputs, :admission_mode)).to eq(type: :string, nullable: true)
+      expect(described_class.definition_for(:submit).dig(:outputs, :admission_reason)).to eq(type: :string, nullable: true)
     end
 
     it 'records declared custody and reports standalone admission without an effect or child' do
@@ -163,7 +165,7 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
 
       result = described_class.submit(project_ref: 'project-1', request_ref: 'request-1', request: request)
 
-      expect(result).to include(success: true, status: 'task.completed', task_id: 81, root_task_id: 91)
+      expect(result).to include(success: true, status: 'task.completed', task_id: 81, root_task_id: 91, admission_mode: 'local_bound_root')
       expect(result).not_to have_key(:next)
     end
 
@@ -191,7 +193,10 @@ RSpec.describe Legion::Extensions::Developer::Runners::Requests do
 
       expect(result).to eq(
         recorded.slice(:project_ref, :request_ref, :request_revision, :request_digest, :scope_ref)
-                .merge(status: 'task.completed', outcome: :admitted, success: true, task_id: 81)
+                .merge(
+                  status: 'task.completed', outcome: :admitted, success: true, task_id: 81,
+                  admission_mode: 'local_standalone', admission_reason: 'chain_unavailable'
+                )
       )
     end
 
