@@ -69,6 +69,49 @@ RSpec.describe Legion::Extensions::Developer::Helpers::LocalProjectRequest do
       expect(Legion::Data::Model::Local::Developer::Effect.on.count).to eq(0)
     end
 
+    it 'projects a content-free owner-scoped initial assignment and declared material receipt' do
+      owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
+                           expected_revision: nil, initial_materials: initial_materials, task_context: context)
+      owner.commit_initial_assignment(project_ref: 'local-project', request_ref: 'local-request', task_context: context)
+
+      receipt = owner.admission_receipt(project_ref: 'local-project', request_ref: 'local-request', task_context: context)
+
+      expect(receipt).to include(success: true)
+      expect(receipt[:receipt][:request]).to include(id: be_a(Integer), project_ref: 'local-project', request_ref: 'local-request')
+      expect(receipt[:receipt][:initial_assignment]).to include(
+        material_id: be_a(Integer), reference: 'local-input', operation_id: 'local-root', input_ref: 'local-input', input_digest: be_a(String)
+      )
+      expect(receipt[:receipt][:materials]).to contain_exactly(
+        include(id: be_a(Integer), reference: 'source-local', role: 'source', digest: Digest::SHA256.hexdigest(source), byte_length: source.bytesize)
+      )
+      expect(Legion::JSON.dump(receipt[:receipt])).not_to include(source)
+    end
+
+    it 'projects declared technical-need material binding without its bytes' do
+      need = '{"schema_version":1,"kind":"technical_need","scope_ref":"local-scope"}'
+      need_digest = Digest::SHA256.hexdigest(need)
+      need_declaration = { reference: 'need-local', role: 'technical_need', byte_length: need.bytesize, sha256: need_digest }
+      value = request.merge(
+        materials:  request[:materials] + [need_declaration],
+        operations: request[:operations].merge(
+          'local-root': request[:operations].fetch(:'local-root').merge(materials: %w[source-local need-local])
+        )
+      )
+      materials = initial_materials + [{ reference: 'need-local', role: 'technical_need', bytes: need }]
+      owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: value,
+                           expected_revision: nil, initial_materials: materials, task_context: context)
+      owner.commit_initial_assignment(project_ref: 'local-project', request_ref: 'local-request', task_context: context)
+
+      receipt = owner.admission_receipt(project_ref: 'local-project', request_ref: 'local-request', task_context: context)
+      declaration = receipt.dig(:receipt, :technical_need, :declarations, 0)
+
+      expect(declaration).to include(
+        id: be_a(Integer), reference: 'need-local', role: 'technical_need', digest: need_digest,
+        byte_length: need.bytesize, operation_ids: ['local-root']
+      )
+      expect(Legion::JSON.dump(receipt[:receipt])).not_to include(need)
+    end
+
     it 'isolates identical public request references by process owner key' do
       first = owner.record_request(project_ref: 'local-project', request_ref: 'local-request', revision: 1, request: request,
                                    expected_revision: nil, initial_materials: initial_materials, task_context: context)

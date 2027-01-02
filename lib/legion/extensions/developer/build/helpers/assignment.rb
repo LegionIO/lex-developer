@@ -18,7 +18,8 @@ module Legion
               return { success: false, reason: :invalid_digest } unless digest?(value: input_digest)
 
               context = task_context || Thread.current[:legion_context] || {}
-              result = Legion::Extensions::Developer::Helpers::ProjectRequest.resolve_assignment(
+              owner = custody_owner(task_context: context)
+              result = owner.resolve_assignment(
                 scope_ref: scope_ref, operation_id: operation_id, input_ref: input_ref, input_digest: input_digest,
                 action: action, task_context: context
               )
@@ -28,11 +29,11 @@ module Legion
               return result.merge(success: false, reason: adapter[:reason]) unless adapter[:success]
 
               ordinary_context = resolve_context(
-                assignment: result[:assignment], scope_ref: scope_ref, operation_id: operation_id, task_context: context
+                owner: owner, assignment: result[:assignment], scope_ref: scope_ref, operation_id: operation_id, task_context: context
               )
               return result.merge(success: false, reason: ordinary_context[:reason]) unless ordinary_context[:success]
 
-              result.merge(task_context: context, adapter: adapter[:adapter], adapter_name: adapter[:name],
+              result.merge(owner: owner, task_context: context, adapter: adapter[:adapter], adapter_name: adapter[:name],
                            adapter_contract: adapter[:contract], ordinary_context: ordinary_context)
             end
 
@@ -57,7 +58,7 @@ module Legion
               end
             end
 
-            def resolve_context(assignment:, scope_ref:, operation_id:, task_context:, **)
+            def resolve_context(owner:, assignment:, scope_ref:, operation_id:, task_context:, **)
               return omitted_context unless assignment.key?(:context)
 
               document = assignment[:context]
@@ -66,7 +67,7 @@ module Legion
               return { success: false, reason: :context_unavailable } if document[:required] == true && document[:items].empty?
 
               items = document[:items].map do |item|
-                material = Legion::Extensions::Developer::Helpers::ProjectRequest.read_material(
+                material = owner.read_material(
                   scope_ref: scope_ref, operation_id: operation_id, reference: item[:reference], digest: item[:digest],
                   role: item[:role], task_context: task_context
                 )
@@ -130,6 +131,14 @@ module Legion
 
             def omitted_context(**)
               { success: true, relevant_files: [], consumption: { state: :omitted, reason: :context_not_supplied } }
+            end
+
+            def custody_owner(task_context:, **)
+              if Legion::Extensions::Developer::Helpers::LocalProjectRequest.local_candidate?(task_context: task_context)
+                Legion::Extensions::Developer::Helpers::LocalProjectRequest
+              else
+                Legion::Extensions::Developer::Helpers::ProjectRequest
+              end
             end
 
             def references?(scope_ref:, operation_id:, input_ref:, **)

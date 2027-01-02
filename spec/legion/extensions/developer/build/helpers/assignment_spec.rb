@@ -32,7 +32,7 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Assignment do
   end
 
   it 'selects the explicit Python adapter and reads context through the declared material API' do
-    result = described_class.resolve(**arguments, task_context: {})
+    result = described_class.resolve(**arguments, task_context: { tenant_id: 'tenant-a' })
 
     expect(result).to include(success: true, adapter: Legion::Extensions::Developer::Build::Helpers::PythonAdapter, adapter_name: 'python')
     expect(result[:ordinary_context][:relevant_files]).to eq(
@@ -41,7 +41,8 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Assignment do
     expect(result[:ordinary_context].dig(:consumption, :items, 0)).to include(reference: 'context-1', digest: context_digest)
     expect(result[:ordinary_context].dig(:consumption, :items, 0)[:lineage]).to include(producer: 'ordinary-producer', output_ref: 'output-1')
     expect(owner).to have_received(:read_material).with(
-      scope_ref: 'scope-1', operation_id: 'construct-1', reference: 'context-1', digest: context_digest, role: 'context', task_context: {}
+      scope_ref: 'scope-1', operation_id: 'construct-1', reference: 'context-1', digest: context_digest,
+      role: 'context', task_context: { tenant_id: 'tenant-a' }
     )
   end
 
@@ -63,6 +64,6 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Assignment do
   it 'fails closed when declared context bytes do not match their digest' do
     allow(owner).to receive(:read_material).and_return(success: true, material: 'different')
 
-    expect(described_class.resolve(**arguments, task_context: {})).to include(success: false, reason: :digest_mismatch)
+    expect(described_class.resolve(**arguments, task_context: { tenant_id: 'tenant-a' })).to include(success: false, reason: :digest_mismatch)
   end
 end

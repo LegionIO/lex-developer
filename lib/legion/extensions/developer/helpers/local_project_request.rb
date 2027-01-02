@@ -121,6 +121,112 @@ module Legion
             end
           end
 
+          def admission_receipt(project_ref:, request_ref:, task_context: nil, **)
+            local_custody(task_context: task_context) do |owner_key|
+              row = Legion::Data::Model::Local::Developer::Request.resolve_record(
+                owner_key: owner_key, project_ref: project_ref, request_ref: request_ref
+              )
+              declaration, = Legion::Extensions::Developer::Helpers::ProjectRequest.initial_assignment_declaration(request: row[:request])
+              assignment = initial_assignment_receipt(row: row, owner_key: owner_key, declaration: declaration)
+              materials = declared_material_receipts(row: row, owner_key: owner_key)
+              {
+                success: true,
+                receipt: {
+                  schema:             1,
+                  request:            receipt_request(row: row),
+                  initial_assignment: assignment,
+                  materials:          materials,
+                  technical_need:     technical_need_receipt(request: row[:request], materials: materials),
+                  result_assignments: result_assignment_receipts(row: row, owner_key: owner_key)
+                }.compact
+              }
+            end
+          end
+
+          def resolve_assignment(scope_ref:, operation_id:, input_ref:, input_digest:, action:, task_context:, **)
+            local_custody(task_context: task_context) do |owner_key|
+              row, operation = local_operation_record(owner_key: owner_key, scope_ref: scope_ref, operation_id: operation_id)
+              context = operation_context(task_context: task_context)
+              valid = operation[:action] == action && operation[:input_ref] == input_ref &&
+                      context[:function_id] == operation.dig(:destination, :function_id) && context[:task_id].is_a?(Integer) &&
+                      context[:task_id].positive?
+              reject!(reason: :invalid_manifest) unless valid
+              material = Legion::Data::Model::Local::Developer::Material.read_record(
+                owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], reference: input_ref, digest: input_digest, role: 'assignment'
+              )
+              assignment = json_load(material[:material])
+              Legion::Extensions::Developer::Helpers::ProjectRequest.validate_assignment(
+                value: assignment, row: row, operation_id: operation_id, operation: operation
+              )
+              validate_local_predecessor(row: row, owner_key: owner_key, assignment: assignment) if assignment[:predecessor_effect_ref] ||
+                                                                                                    assignment[:predecessor_effect_digest]
+
+              { success: true, assignment: assignment, assignment_ref: input_ref, assignment_digest: input_digest }
+            end
+          end
+
+          def read_material(scope_ref:, operation_id:, reference:, digest:, role:, task_context:, **)
+            local_custody(task_context: task_context) do |owner_key|
+              row, operation = local_operation_record(owner_key: owner_key, scope_ref: scope_ref, operation_id: operation_id)
+              references = [operation[:input_ref], *operation.fetch(:materials, []), *operation.fetch(:outputs, {}).values.map { |slot| slot[:reference] }]
+              reject!(reason: :invalid_manifest) unless references.include?(reference)
+              material = Legion::Data::Model::Local::Developer::Material.read_record(
+                owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], reference: reference, digest: digest, role: role
+              )
+              { success: true, material: material[:material], reference: material[:reference], digest: material[:digest], byte_length: material[:byte_length] }
+            end
+          end
+
+          def effect(scope_ref:, operation_id:, task_context:, **)
+            local_custody(task_context: task_context) do |owner_key|
+              row, = local_operation_record(owner_key: owner_key, scope_ref: scope_ref, operation_id: operation_id)
+              record = Legion::Data::Model::Local::Developer::Effect.read_record(
+                owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], operation_id: operation_id
+              )
+              record || { success: true, state: :absent, receipt: nil }
+            end
+          end
+
+          def commit_effect(scope_ref:, operation_id:, input_digest:, expected_state:, state:, payload:, task_context:, **comparison)
+            local_custody(task_context: task_context) do |owner_key|
+              row, operation = local_operation_record(owner_key: owner_key, scope_ref: scope_ref, operation_id: operation_id)
+              assignment = resolve_assignment(
+                scope_ref: scope_ref, operation_id: operation_id, input_ref: operation[:input_ref], input_digest: input_digest,
+                action: operation[:action], task_context: task_context
+              )
+              reject!(reason: assignment[:reason]) unless assignment[:success]
+              reject!(reason: :effect_conflict) unless valid_local_effect_payload?(payload: payload, row: row, operation: operation,
+                                                                                   input_digest: input_digest, task_context: task_context)
+
+              Legion::Data::Model::Local::Developer::Effect.commit_record(
+                owner_key: owner_key, request: row, scope_ref: row[:scope_ref], operation_id: operation_id,
+                effect: { reference: operation[:effect_receipt_ref], input_digest: input_digest, expected_state: expected_state, state: state,
+                          payload: payload }, expected_generation: comparison[:expected_generation],
+                expected_receipt_digest: comparison[:expected_receipt_digest]
+              )
+            end
+          end
+
+          def commit_material(scope_ref:, operation_id:, role:, bytes:, expected_absence:, task_context:, **)
+            local_custody(task_context: task_context) do |owner_key|
+              row, operation = local_operation_record(owner_key: owner_key, scope_ref: scope_ref, operation_id: operation_id)
+              assignment = resolve_assignment(
+                scope_ref: scope_ref, operation_id: operation_id, input_ref: operation[:input_ref],
+                input_digest: assignment_digest(row: row, owner_key: owner_key, operation: operation), action: operation[:action], task_context: task_context
+              )
+              reject!(reason: assignment[:reason]) unless assignment[:success]
+              slots = operation.fetch(:outputs).values.select { |slot| slot[:role] == role }
+              reject!(reason: :invalid_manifest) unless expected_absence == true && slots.size == 1 && bytes.is_a?(String)
+              slot = slots.first
+              reject!(reason: :invalid_manifest) unless bytes.bytesize <= [slot[:max_bytes], custody_settings[:max_material_bytes]].min
+              validate_local_successor_assignment(row: row, owner_key: owner_key, operation_id: operation_id, slot: slot, bytes: bytes) if role == 'assignment'
+              material = Legion::Data::Model::Local::Developer::Material.commit_record(
+                owner_key: owner_key, invocation_ref: row[:id], invocation_digest: row[:request_digest], reference: slot[:reference], role: role, bytes: bytes
+              )
+              { success: true, reference: material[:reference], digest: material[:digest], byte_length: material[:byte_length] }
+            end
+          end
+
           def local_custody(task_context: nil, **)
             reject!(reason: :local_custody_unavailable) unless custody_settings[:local_enabled] == true
             reject!(reason: :local_custody_unavailable) unless local_data_connected?
@@ -180,6 +286,156 @@ module Legion
               bytes(value: { schema: 1, context: LOCAL_OWNER_CONTEXT, principal_id: owner[:principal_id],
                              principal_type: owner[:principal_type].to_s, principal_source: owner[:principal_source] })
             )
+          end
+
+          def initial_assignment_receipt(row:, owner_key:, declaration:, **)
+            operation = row[:request].fetch(:operations).fetch(declaration[:operation_id].to_sym)
+            material = Legion::Data::Model::Local::Developer::Material.read_record(
+              owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], reference: operation[:input_ref], role: 'assignment'
+            )
+            assignment = Legion::Extensions::Developer::Helpers::ProjectRequest.initial_assignment_from(row: row, material: material)
+            {
+              material_id: material[:id], reference: material[:reference], digest: material[:digest], byte_length: material[:byte_length],
+              operation_id: assignment[:operation_id], input_ref: assignment[:input_ref], input_digest: assignment[:input_digest]
+            }
+          end
+
+          def declared_material_receipts(row:, owner_key:, **)
+            row[:request].fetch(:materials, []).map do |declaration|
+              material = Legion::Data::Model::Local::Developer::Material.read_record(
+                owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], reference: declaration[:reference],
+                digest: declaration[:sha256], role: declaration[:role]
+              )
+              reject!(reason: :digest_mismatch) unless material[:byte_length] == declaration[:byte_length]
+
+              material.slice(:id, :reference, :role, :digest, :byte_length)
+            end
+          end
+
+          def technical_need_receipt(request:, materials:, **)
+            declarations = request.fetch(:materials, []).select { |item| item[:role] == 'technical_need' }
+            return if declarations.empty?
+
+            {
+              declarations: declarations.map do |declaration|
+                material = materials.find { |item| item[:reference] == declaration[:reference] }
+                operation_ids = request.fetch(:operations).filter_map do |operation_id, operation|
+                  next unless operation.is_a?(Hash)
+
+                  references = [operation[:input_ref], *operation.fetch(:materials, []), *operation.fetch(:outputs, {}).values.map { |slot| slot[:reference] }]
+                  operation_id.to_s if references.include?(declaration[:reference])
+                end
+                reject!(reason: :invalid_manifest) unless material && operation_ids.any?
+
+                material.merge(operation_ids: operation_ids)
+              end
+            }
+          end
+
+          def receipt_request(row:, **)
+            row.slice(:id, :project_ref, :request_ref, :revision, :request_digest, :scope_ref)
+          end
+
+          def result_assignment_receipts(row:, owner_key:, **)
+            row[:request].fetch(:operations).flat_map do |_operation_id, operation|
+              next [] unless operation.is_a?(Hash)
+
+              operation.fetch(:outputs, {}).values.filter_map do |slot|
+                next unless slot[:role] == 'assignment'
+
+                material = Legion::Data::Model::Local::Developer::Material.optional_record(
+                  owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], reference: slot[:reference], role: 'assignment'
+                )
+                material && result_assignment_receipt(row: row, material: material)
+              end
+            end
+          end
+
+          def result_assignment_receipt(row:, material:, **)
+            assignment = json_load(material[:material])
+            operation = row[:request].fetch(:operations)[assignment[:operation_id]&.to_sym]
+            reject!(reason: :invalid_manifest) unless operation.is_a?(Hash) && operation[:input_ref] == material[:reference]
+            Legion::Extensions::Developer::Helpers::ProjectRequest.validate_assignment(
+              value: assignment, row: row, operation_id: assignment[:operation_id], operation: operation
+            )
+            material.slice(:id, :reference, :digest, :byte_length).merge(
+              scope_ref: assignment[:scope_ref], operation_id: assignment[:operation_id], input_ref: material[:reference],
+              input_digest: material[:digest]
+            ).merge(assignment.slice(:candidate_ref, :candidate_digest, :predecessor_effect_ref, :predecessor_effect_digest))
+          end
+
+          def local_operation_record(owner_key:, scope_ref:, operation_id:, **)
+            identifier(value: scope_ref)
+            identifier(value: operation_id)
+            row = Legion::Data::Model::Local::Developer::Request.resolve_record(owner_key: owner_key, scope_ref: scope_ref)
+            operation = row[:request].fetch(:operations)[operation_id.to_sym]
+            reject!(reason: :invalid_manifest) unless operation.is_a?(Hash)
+
+            [row, operation]
+          end
+
+          def assignment_digest(row:, owner_key:, operation:, **)
+            material = Legion::Data::Model::Local::Developer::Material.read_record(
+              owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], reference: operation[:input_ref], role: 'assignment'
+            )
+            material[:digest]
+          end
+
+          def validate_local_predecessor(row:, owner_key:, assignment:, **)
+            reference = assignment[:predecessor_effect_ref]
+            digest = assignment[:predecessor_effect_digest]
+            reject!(reason: :effect_conflict) unless valid_identifier?(value: reference) && digest?(value: digest)
+            record = Legion::Data::Model::Local::Developer::Effect.read_record(
+              owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], reference: reference
+            )
+            receipt = record&.dig(:receipt)
+            valid = record && %i[completed refused].include?(record[:state]) && receipt && receipt[:digest] == digest
+            reject!(reason: :effect_conflict) unless valid
+          end
+
+          def validate_local_successor_assignment(row:, owner_key:, operation_id:, slot:, bytes:, **)
+            assignment = json_load(bytes)
+            next_operation = row[:request].fetch(:operations)[assignment[:operation_id]&.to_sym]
+            valid = next_operation.is_a?(Hash) && assignment[:operation_id] != operation_id && next_operation[:input_ref] == slot[:reference]
+            reject!(reason: :invalid_manifest) unless valid
+            Legion::Extensions::Developer::Helpers::ProjectRequest.validate_assignment(
+              value: assignment, row: row, operation_id: assignment[:operation_id], operation: next_operation
+            )
+            validate_local_predecessor(row: row, owner_key: owner_key, assignment: assignment)
+            receipt = Legion::Data::Model::Local::Developer::Effect.read_record(
+              owner_key: owner_key, request_id: row[:id], scope_ref: row[:scope_ref], operation_id: operation_id
+            )&.dig(:receipt)
+            observed = receipt&.dig(:payload, :observed_result)
+            candidate = assignment.slice(:candidate_ref, :candidate_digest)
+            expected_candidate = observed&.slice(:reference, :digest)&.transform_keys do |key|
+              key == :reference ? :candidate_ref : :candidate_digest
+            end
+            reject!(reason: :effect_conflict) unless candidate == expected_candidate
+          end
+
+          def valid_local_effect_payload?(payload:, row:, operation:, input_digest:, task_context:, **)
+            return false unless payload.is_a?(Hash) && payload.keys.sort == %i[action destination effect input observed_result request schema] &&
+                                payload[:schema] == 1 && payload[:action] == operation[:action] && payload[:destination] == operation[:destination] &&
+                                payload[:observed_result].is_a?(Hash)
+
+            request = payload[:request]
+            expected_request = {
+              project_ref: row[:project_ref], request_ref: row[:request_ref], request_revision: row[:revision],
+              request_digest: row[:request_digest], scope_ref: row[:scope_ref]
+            }
+            return false unless request == expected_request
+
+            input = payload[:input]
+            return false unless input == { reference: operation[:input_ref], digest: input_digest }
+
+            effect = payload[:effect]
+            context = operation_context(task_context: task_context)
+            effect.is_a?(Hash) && effect.keys.sort == %i[identity kind task_id] && valid_identifier?(value: effect[:kind]) &&
+              (effect[:identity].nil? || valid_identifier?(value: effect[:identity])) && effect[:task_id] == context[:task_id]
+          end
+
+          def valid_identifier?(value:, **)
+            value.is_a?(String) && value.valid_encoding? && value.bytesize.between?(1, 255) && !value.include?("\0")
           end
 
           def local_projection(row:, **)
