@@ -38,6 +38,9 @@ module Legion
           end
 
           def active_target(destination:, task_context:, **)
+            # Active+unique lookup is an optional rollout API introduced by Data 1.11.30.
+            return unless Legion::Data::Model::Function.respond_to?(:active_runner_function)
+
             options = {}
             options[:tenant_id] = task_context[:tenant_id] if task_context[:tenant_id]
             target = Legion::Data::Model::Function.active_runner_function(

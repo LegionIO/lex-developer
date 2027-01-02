@@ -3,7 +3,7 @@
 module Legion
   module Extensions
     module Developer
-      VERSION = '0.1.16'
+      VERSION = '0.1.18'
     end
   end
 end

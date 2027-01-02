@@ -97,7 +97,8 @@ module Legion
 
                 {
                   success: true, state: row[:state].to_sym, receipt: receipt(row: row), generation: row[:generation],
-                  transition_digest: row[:payload_digest]
+                  transition_digest: row[:payload_digest],
+                  transition: { reference: row[:reference], digest: row[:payload_digest], payload: json_load(row[:payload_bytes].to_s) }
                 }
               end
 

@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.1.18] - 2027-01-02
+
+### Added
+- Project an actual observed UTF-8 String into a predeclared ordinary context material and normal successor context descriptor with separate raw/output/observation provenance; enclosing observation JSON never becomes source text.
+- Commit actual edited source bytes as a declared static Exec implementation material, retaining original parent vector and distinct implementation/source-set commitments without execution.
+- Preserve actual original recording-task provenance for declared initial materials through nullable additive Request metadata; historical unknown sources remain unverified.
+- Expose immutable terminal result and optional independent assessment evidence through the read-only RequestStatus helper used by Requests.status, refusing mismatched effect, assignment, or material lineage.
+
+### Fixed
+- Bind the genuine sealed LOCAL freeze successor to its actual outer evaluator material reference/digest.
+- Make approved LOCAL suite verification execute the native synchronous producer in its own job; supplied report data cannot establish execution, and replay requires the original durable producer marker.
+- Recover exact archived owner invocations through explicit immutable origin references without current-graph substitution or new sends, and commit a newly recorded revision's initial input using its actual origin.
+- Preserve genuine measured Results outcomes and original Factory producer effects without requiring or inventing a construction candidate.
+- Commit replay-stable Observation and Verification successor inputs only through declared custody and native Tasker proof, preserving actual policy and evaluator commitments.
+- Validate genuine measured and assessed LOCAL successor material references against their completed producer effect.
+- Refuse unsupported Python suite requests and recheck declared package entry/layout after static edits.
+- Preserve the complete Construction continuation result and use public native chat authoring with automatic eligible tools.
+- Persist the complete declared Requests root result through the native Host result projection so Tasker can validate the saved relationship continuation against its original completed result.
+
+## [0.1.17] - 2027-01-02
+
+### Added
+- Validate declared immutable `verification_expected` and `check_contract` inputs for the normal Exec `ProjectReport.verify` producer without invoking Exec or Validator directly.
+- Provide a content-free LOCAL projection for an actually committed `project_verification` material and a canonical successor-assignment schema for Validator measurement.
+- Add the registered Verification recorder to commit a supplied canonical producer report, its effect evidence, and the persisted Validator assignment without dispatching either producer or consumer.
+- Package the inactive `developer.construct.v1` Loader manifest for persisted Requests-to-Construction and Construction-to-Factory Receipt edges, retaining server-selected LOCAL dispatch and fleet queue delivery outside the manifest.
+- Persist immutable fleet and LOCAL origin associations for the optional Host/Tasker project-chain admission path, retaining unbound LOCAL Requests as standalone custody.
+- Use the generic Host owner preflight from an unbound LOCAL `Requests.submit` to freeze a server-derived origin association and submit one idempotent bound root without caller routing metadata.
+- Return content-free LOCAL owner-admission mode/reason fields so unavailable preflight fallback is distinguishable from a persisted bound root.
+- Include the immutable root Function identity in the owner preflight receipt required by Host admission validation.
+
+### Changed
+- Project the verified construction policy on Requests admission and permit a Host-validated persisted LOCAL relationship context to expose a Tasker-proven next input without accepting caller lineage.
+
 ## [0.1.16] - 2027-01-02
 
 ### Changed

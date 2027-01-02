@@ -151,7 +151,8 @@ module Legion
               unless Legion::Extensions::Developer::Helpers::ProjectSchema.digest(bytes: self[:payload_bytes].to_s) == self[:payload_digest]
                 Legion::Extensions::Developer::Helpers::ProjectSchema.reject!(reason: :digest_mismatch)
               end
-              { success: true, state: self[:state].to_sym, receipt: receipt, generation: self[:generation], transition_digest: self[:payload_digest] }
+              { success: true, state: self[:state].to_sym, receipt: receipt, generation: self[:generation], transition_digest: self[:payload_digest],
+                transition: { reference: self[:reference], digest: self[:payload_digest], payload: json_load(self[:payload_bytes].to_s) } }
             end
 
             def receipt(**)

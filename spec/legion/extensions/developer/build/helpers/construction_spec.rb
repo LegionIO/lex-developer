@@ -16,7 +16,7 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Construction do
     {
       source_manifest: { source_set_digest: 'c' * 64, entries: [{ path: 'lib/example.rb', material_ref: 'source-1', role: 'source',
                                                                     byte_length: source.bytesize, sha256: Digest::SHA256.hexdigest(source) }] },
-      permitted_edits: [], strategy: {}
+      permitted_edits: [{ action: 'replace', path: 'lib/example.rb', prior_digest: Digest::SHA256.hexdigest(source) }], strategy: {}
     }
   end
   let(:candidate) do
@@ -70,8 +70,17 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Construction do
     result = described_class.new(**arguments, proposal: proposal).construct
 
     expect(result).to include(success: true, status: 'task.completed', outcome: :constructed,
-                              candidate_ref: 'candidate-1', candidate_digest: acknowledgement[:digest], effect: receipt)
+                              candidate_ref: 'candidate-1', candidate_digest: acknowledgement[:digest], effect: receipt,
+                              construction_policy: 'artifact_only')
     expect(result).not_to have_key(:next)
+  end
+
+  it 'requires a real frozen evaluator before independently assessed work performs any effect' do
+    allow(owner).to receive(:resolve_assignment).and_return(success: true, assignment: assignment.merge(construction_policy: 'independently_assessed'))
+    expect(owner).not_to receive(:commit_effect)
+    expect(Legion::Extensions::Developer::Build::Helpers::Authoring).not_to receive(:generate)
+
+    expect(described_class.new(**arguments).construct).to include(success: false, status: 'task.skipped', reason: :evaluator_unavailable)
   end
 
   context 'with a selected optional Factory terminal' do
@@ -100,12 +109,23 @@ RSpec.describe Legion::Extensions::Developer::Build::Helpers::Construction do
       allow(owner).to receive(:commit_material).and_return(acknowledgement, selection_acknowledgement)
     end
 
+    it 'refuses an invalid selector before any model or material effect' do
+      allow(owner).to receive(:resolve_assignment).and_return(success: true, assignment: assignment.merge(terminal_selection: { target: 'unknown' }))
+      expect(owner).not_to receive(:commit_effect)
+      expect(owner).not_to receive(:commit_material)
+      expect(Legion::Extensions::Developer::Build::Helpers::Authoring).not_to receive(:generate)
+
+      expect(described_class.new(**arguments).construct).to include(success: false, status: 'task.skipped',
+                                                                    reason: :terminal_selection_contract_unavailable)
+    end
+
     it 'commits the immutable selection fact without invoking Factory' do
       proposal = { format: 'whole_file', edits: candidate[:diff] }
 
       result = described_class.new(**arguments, proposal: proposal).construct
 
-      expect(result).to include(terminal_selection: 'factory_receipt', terminal_selection_ref: 'selection-1',
+      expect(result).to include(success: false, status: 'task.skipped', effect: receipt,
+                                terminal_selection: 'factory_receipt', terminal_selection_ref: 'selection-1',
                                 terminal_selection_digest: selection_acknowledgement[:digest], reason: :invalid_manifest)
     end
   end

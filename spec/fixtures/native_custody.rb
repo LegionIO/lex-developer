@@ -5,6 +5,7 @@
 require_relative 'native_data_lifecycle'
 require 'rspec/expectations'
 require 'rspec/mocks'
+require 'legion/tenant_context'
 require 'legion/extensions/audit'
 
 RSpec::Mocks.configuration.syntax = :expect
@@ -29,7 +30,8 @@ module DeveloperCustodyFixture
     'stores a genuine supported pending approval without returning an approval or starting external effects'      => :native_pending_approval,
     'commits assessment material before a lost acknowledgement'                                                   => :material_ack_write,
     'recovers assessment material after owner reconnect'                                                          => :material_ack_read,
-    'rejects ineligible or stale material recovery intents'                                                       => :material_recovery_boundaries
+    'rejects ineligible or stale material recovery intents'                                                       => :material_recovery_boundaries,
+    'persists one exact native origin association across owner resolution'                                        => :origin_association
   }.freeze
 
   def identical_cas(**)
@@ -142,6 +144,50 @@ scope_ref: 'scope-1' })
                task_context: bound
              )).to include(success: true, material: bytes)
     end
+  end
+
+  def origin_association(**)
+    saved = save_request
+    args = { project_ref: 'project-1', request_ref: 'request-1' }
+    binding = {
+      chain_id: 9, chain_name: 'developer.construct.v1', root_function_id: 17, scope_kind: 'project', scope_ref: 'scope-1',
+      tenant_id: 'tenant-a', request_revision: 1, request_digest: saved[:request_digest], request_kind: 'construct',
+      graph_revision: 'a' * 64, invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest]
+    }
+    prepared = Legion::TenantContext.with('tenant-a') do
+      Legion::Extensions::Developer::Helpers::ProjectRequest.prepare_origin(
+        function_id: 17, args: args, origin: { invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest] }
+      )
+    end
+    frozen = Legion::Extensions::Developer::Helpers::ProjectRequest.freeze_origin(
+      invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest], function_id: 17, args: args,
+      idempotency_key: 'fleet-origin-1', entry_binding: binding, task_context: context
+    )
+    resolved = Legion::TenantContext.with('tenant-a') do
+      Legion::Extensions::Developer::Helpers::ProjectRequest.resolve_origin(
+        function_id: 17, args: args, origin: { invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest] }
+      )
+    end
+
+    expect(frozen).to include(success: true, function_id: 17, args: args, entry_binding: binding)
+    expect(prepared).to include(
+      success: true, root_function_id: 17, invocation_ref: saved[:invocation_ref], request_kind: 'construct', tenant_id: 'tenant-a',
+      idempotency_key: match(/\A[0-9a-f]{64}\z/)
+    )
+    expect(resolved).to include(
+      success: true, invocation_ref: saved[:invocation_ref], root_function_id: 17, chain_id: 9,
+      request_revision: 1, request_digest: saved[:request_digest], request_kind: 'construct'
+    )
+    expect(Legion::Extensions::Developer::Helpers::ProjectRequest.freeze_origin(
+             invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest], function_id: 17, args: args,
+             idempotency_key: 'fleet-origin-other', entry_binding: binding, task_context: context
+           )).to include(success: false, reason: :request_conflict)
+    expect(Legion::TenantContext.with('tenant-a') do
+      Legion::Extensions::Developer::Helpers::ProjectRequest.resolve_origin(
+        function_id: 17, args: args.merge(request_ref: 'other-request'),
+        origin: { invocation_ref: saved[:invocation_ref], invocation_digest: saved[:invocation_digest] }
+      )
+    end).to include(success: false, reason: :origin_conflict)
   end
 
   def effect_lifecycle(**)

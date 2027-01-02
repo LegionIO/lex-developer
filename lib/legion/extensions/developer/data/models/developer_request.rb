@@ -53,7 +53,9 @@ module Legion
 
                 previous = rows.order(Sequel.desc(:revision)).first
                 reject!(reason: :request_conflict) unless previous&.[](:revision) == expected_revision && revision == (expected_revision || 0) + 1
-                create(tenant_id: tenant_id, project_ref: project_ref, request_ref: request_ref, revision: revision,
+                provenance = original_recording_context(request: request)
+                create(tenant_id: tenant_id, original_recording_context: provenance && Sequel.blob(provenance),
+                       project_ref: project_ref, request_ref: request_ref, revision: revision,
                        scope_ref: request.fetch(:scope_ref), previous_revision: expected_revision,
                        request_bytes: Sequel.blob(encoded), request_digest: digest(bytes: encoded), created_at: Time.now.utc)
               rescue Sequel::UniqueConstraintViolation => e
@@ -72,11 +74,37 @@ module Legion
                 reject!(reason: :digest_mismatch) unless row[:request_digest] == invocation_digest
                 row
               end
+
+              def freeze_invocation_association(invocation_ref:, invocation_digest:, association:, task_context: nil, **)
+                row = reopen(invocation_ref: invocation_ref, invocation_digest: invocation_digest, task_context: task_context)
+                encoded = bytes(value: association)
+                stored = invocation_association(row: row)
+                return row if stored && bytes(value: stored).b == encoded.b
+
+                changed = where(id: row.id, tenant_id: tenant(task_context: task_context), invocation_association: nil)
+                          .update(invocation_association: Sequel.blob(encoded))
+                winner = where(id: row.id, tenant_id: tenant(task_context: task_context)).first
+                reject!(reason: :request_conflict) unless winner && changed.between?(0, 1)
+                reject!(reason: :request_conflict) unless bytes(value: invocation_association(row: winner)).b == encoded.b
+
+                winner
+              end
+
+              def invocation_association(row:, **)
+                encoded = row[:invocation_association]
+                return if encoded.nil?
+
+                value = json_load(encoded.to_s.b)
+                reject!(reason: :request_conflict) unless bytes(value: value).b == encoded.to_s.b
+
+                value
+              end
             end
 
             def snapshot(**)
               { id: id, tenant_id: self[:tenant_id], project_ref: self[:project_ref], request_ref: self[:request_ref], revision: self[:revision],
-                scope_ref: self[:scope_ref], request_digest: self[:request_digest], request: request, invocation_association: self[:invocation_association] }
+                scope_ref: self[:scope_ref], request_digest: self[:request_digest], request: request,
+                original_recording_context: self[:original_recording_context], invocation_association: self[:invocation_association] }
             end
 
             def request(**)

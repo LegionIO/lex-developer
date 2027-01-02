@@ -1,0 +1,75 @@
+name: developer.construct.v1
+version: 2
+description: >
+  Inactive Developer project-construction handoff. A persisted native chain
+  carries the declared four-reference Requests result to Construction only
+  after Tasker proves the saved relationship. A Host-validated LOCAL child
+  stays on generic LocalDispatch; a tenant-bound fleet child uses its normal
+  queue route. This manifest never selects either delivery path itself.
+
+requires:
+  - lex-developer
+  - lex-tasker
+  - lex-factory
+
+scope_kind: project
+active: false
+settings: {}
+
+relationships:
+  - name: requests-submit-to-construction
+    trigger:
+      extension: developer
+      runner: requests
+      function: submit
+    action:
+      extension: developer_build
+      runner: construction
+      function: construct
+    conditions:
+      all:
+        - fact: results.success
+          operator: equal
+          value: true
+        - fact: results.construction_policy
+          operator: equal
+          value: artifact_only
+    transformation: $.results.next
+    engine: jsonpath
+    delay: 0
+    relationship_type: chain
+    allow_new_chains: false
+    options:
+      local_operation: true
+    active: false
+    status: inactive
+
+  - name: construction-to-factory-receipt
+    trigger:
+      extension: developer_build
+      runner: construction
+      function: construct
+    action:
+      extension: factory
+      runner: receipt
+      function: record
+    conditions:
+      all:
+        - fact: results.success
+          operator: equal
+          value: true
+        - fact: results.construction_policy
+          operator: equal
+          value: artifact_only
+        - fact: results.terminal_selection
+          operator: equal
+          value: factory_receipt
+    transformation: $.results.next
+    engine: jsonpath
+    delay: 0
+    relationship_type: chain
+    allow_new_chains: false
+    options:
+      local_operation: true
+    active: false
+    status: inactive

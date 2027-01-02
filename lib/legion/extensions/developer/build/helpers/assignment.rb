@@ -117,16 +117,25 @@ module Legion
             end
 
             def valid_lineage?(value:, **)
-              allowed = %i[input_digest input_ref observation_digest observation_ref output_digest output_ref producer task_id]
+              allowed = %i[input_digest input_ref observation_digest observation_ref output_digest output_ref producer task_id
+                           raw_string_sha256 serialized_output_digest source_set_digest implementation_digest execution_ref]
               return false unless value.is_a?(Hash) && value.keys.all? { |key| allowed.include?(key) }
               return false unless !value.key?(:producer) || identifier?(value: value[:producer])
               return false unless !value.key?(:task_id) || (value[:task_id].is_a?(Integer) && value[:task_id].positive?)
+
+              return false unless valid_lineage_metadata?(value: value)
 
               %i[input output observation].all? do |name|
                 reference = value[:"#{name}_ref"]
                 digest = value[:"#{name}_digest"]
                 (reference.nil? && digest.nil?) || (identifier?(value: reference) && digest?(value: digest))
               end
+            end
+
+            def valid_lineage_metadata?(value:, **)
+              checksums = %i[raw_string_sha256 serialized_output_digest source_set_digest implementation_digest]
+              checksums.all? { |key| !value.key?(key) || digest?(value: value[key]) } &&
+                (!value.key?(:execution_ref) || identifier?(value: value[:execution_ref]))
             end
 
             def omitted_context(**)

@@ -73,7 +73,8 @@ module Legion
             supplied = task_context || {}
             reject!(reason: :tenant_scope_unavailable) unless native.is_a?(Hash) && supplied.is_a?(Hash)
             %i[tenant_id task_id parent_id master_id function_id chain_id relationship_id entry_binding principal_id principal_type
-               originating_principal_id originating_principal_type principal_source principal_authenticated operation_owner].each do |key|
+               originating_principal_id originating_principal_type principal_source principal_authenticated operation_owner
+               local_operation].each do |key|
               next unless native.key?(key) && supplied.key?(key) && native[key] != supplied[key]
 
               reject!(reason: if key == :tenant_id
@@ -109,11 +110,20 @@ module Legion
                                                                                        operations: value[:operations])
             end
             material_declarations(value: value.fetch(:materials, []), max_entries: max_entries)
+            initial_outputs_absent(request: value)
             manifest(value: value[:source_manifest], max_entries: max_entries) if value.key?(:source_manifest)
             edits(value: value[:permitted_edits], max_entries: max_entries) if value.key?(:permitted_edits)
             source_contract(value: value) if value.key?(:source_manifest) || value.key?(:permitted_edits)
             strategy(value: value[:strategy], max_entries: max_entries) if value.key?(:strategy)
             bytes(value: value)
+          end
+
+          def initial_outputs_absent(request:, **)
+            initial_refs = request.fetch(:materials, []).map { |item| item[:reference] }
+            reserved = request[:operations].values.flat_map do |operation|
+              [operation[:effect_receipt_ref], *operation[:outputs].values.map { |item| item[:reference] }]
+            end
+            reject! if initial_refs.intersect?(reserved)
           end
 
           def operations(value:, max_entries:, **)
@@ -186,6 +196,51 @@ module Legion
             identifier(value: value)
             reject! if value.include?('\\') || value.start_with?('/') || value.split('/', -1).intersect?(['', '.', '..'])
             value
+          end
+
+          def original_recording_context(request:, **)
+            context = Legion::Context.current_task_context || {}
+            task_id, function_id = context.values_at(:task_id, :function_id)
+            native = [task_id, function_id].all? { |value| value.is_a?(Integer) && value.positive? }
+            declarations = request.fetch(:materials, [])
+            claimed = declarations.any? { |material| material.key?(:source) }
+            reject!(reason: :source_provenance_unavailable) if claimed && !native
+            return unless native
+
+            declarations.each { |material| validate_material_source(request: request, material: material, context: context) if material.key?(:source) }
+            bytes(value: {
+                    schema: 1, native_task_ref: task_id, function_id: function_id, request_digest: digest(bytes: bytes(value: request)),
+              materials: declarations.map { |item| item.slice(:reference, :role, :byte_length, :sha256) }
+                  })
+          end
+
+          def validate_material_source(request:, material:, context:, **)
+            source = material[:source]
+            keys = %i[function_id input_digest input_ref native_task_ref scope_ref source_operation]
+            valid = source.is_a?(Hash) && source.keys.sort == keys &&
+                    source[:native_task_ref] == context[:task_id] && source[:function_id] == context[:function_id] &&
+                    source[:scope_ref] == request[:scope_ref] && digest?(value: source[:input_digest])
+            reject!(reason: :source_provenance_conflict) unless valid
+            identifier(value: source[:source_operation])
+            input = request.fetch(:materials).find { |item| item[:reference] == source[:input_ref] }
+            reject!(reason: :source_provenance_conflict) unless input && input[:sha256] == source[:input_digest]
+            source
+          end
+
+          def initial_material_source(row:, reference:, role:, material_digest:, byte_length:, **)
+            declaration = row[:request].fetch(:materials, []).find { |item| item[:reference] == reference && item[:role] == role }
+            return {} unless declaration&.key?(:source)
+
+            encoded = row[:original_recording_context]
+            reject!(reason: :source_provenance_unavailable) unless encoded.is_a?(String)
+            context = json_load(encoded.to_s)
+            valid = context.is_a?(Hash) && context[:schema] == 1 && context[:request_digest] == row[:request_digest] &&
+                    declaration[:sha256] == material_digest && declaration[:byte_length] == byte_length &&
+                    [context[:native_task_ref], context[:function_id]].all? { |value| value.is_a?(Integer) && value.positive? }
+            reject!(reason: :source_provenance_conflict) unless valid
+            source = validate_material_source(request: row[:request], material: declaration,
+                                              context: { task_id: context[:native_task_ref], function_id: context[:function_id] })
+            source.merge(source: source)
           end
 
           def manifest(value:, max_entries:, **)

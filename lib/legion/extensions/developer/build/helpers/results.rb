@@ -2,6 +2,7 @@
 
 require 'digest/sha2'
 require 'legion/extensions/developer/build/helpers/assignment'
+require 'legion/extensions/developer/helpers/recorded_material'
 
 module Legion
   module Extensions
@@ -46,7 +47,9 @@ module Legion
               @assignment = resolved.fetch(:assignment)
               @slot = @assignment.dig(:outputs, :result)
               @owner.reject!(reason: :result_contract_unavailable) unless @slot.is_a?(Hash) && @slot[:role] == 'result'
-              @candidate = read_candidate
+              @candidate = read_candidate if @assignment[:candidate_ref] || @assignment[:candidate_digest]
+              @measurement = measurement_lineage
+              @owner.reject!(reason: :result_contract_unavailable) unless @candidate || @measurement
               @factory = factory_lineage
             end
 
@@ -76,13 +79,52 @@ module Legion
             end
 
             def result_document(**)
+              outcome = if @measurement
+                          { 'passed' => 'observed', 'failed' => 'failed',
+                        'unassessed' => 'unassessed' }.fetch(@measurement[:status])
+                        else
+                          'constructed'
+                        end
               result = {
-                schema: 1, claim: 'technical_result', outcome: 'constructed', project_ref: @assignment[:project_ref],
+                schema: 1, claim: 'technical_result', outcome: outcome, project_ref: @assignment[:project_ref],
                 request_ref: @assignment[:request_ref], request_revision: @assignment[:request_revision], request_digest: @assignment[:request_digest],
-                scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], candidate_ref: @candidate[:reference],
-                candidate_digest: @candidate[:digest], candidate_manifest: @candidate[:candidate][:manifest]
+                scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id]
               }
+              if @candidate
+                result.merge!(candidate_ref: @candidate[:reference], candidate_digest: @candidate[:digest],
+                              candidate_manifest: @candidate[:candidate][:manifest])
+              end
+              result.merge!(@assignment.slice(:assessment_ref, :assessment_digest).compact)
+              result.merge!(@measurement) if @measurement
               result.merge(@factory)
+            end
+
+            def recorded_material(**)
+              return @recorded if @recorded
+
+              original = @owner.resolve_request(project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref], task_context: @task_context)
+              @owner.reject!(reason: original[:reason]) unless original[:success]
+              @recorded = Legion::Extensions::Developer::Helpers::RecordedMaterial.new(request: original, owner: @owner, task_context: @task_context)
+            end
+
+            def measurement_lineage(**)
+              reference, digest = @assignment.values_at(:measurement_ref, :measurement_digest)
+              return if reference.nil? && digest.nil?
+
+              evidence = recorded_material.read(reference: reference, digest: digest, role: 'project_measurement', action: 'measure')
+              measurement = evidence[:artifact]
+              input = evidence[:assignment]
+              expected = input[:verification_expected]
+              @owner.reject!(reason: :measurement_contract_unavailable) unless expected.is_a?(Hash)
+              identity = expected.slice(:implementation_ref, :source_set_digest, :check_contract_ref, :check_contract_digest, :execution_refs, :report_digest)
+                                 .merge(schema_version: 2, claim: 'project_verification', project_ref: @assignment[:project_ref],
+                                        verification_ref: input[:verification_ref], verification_digest: input[:verification_digest],
+                                        verification_operation_id: expected[:operation_id])
+              valid = identity.all? { |key, value| measurement[key] == value } && %w[passed failed unassessed].include?(measurement[:status])
+              @owner.reject!(reason: :measurement_identity_mismatch) unless valid
+              measurement.slice(:implementation_ref, :source_set_digest, :check_contract_ref, :check_contract_digest, :verification_ref,
+                                :verification_digest, :verification_operation_id, :report_digest, :execution_refs, :status, :verdict, :reason)
+                         .merge(measurement_ref: reference, measurement_digest: digest)
             end
 
             def factory_lineage(**)
@@ -92,11 +134,8 @@ module Legion
 
               @owner.reject!(reason: :factory_receipt_contract_unavailable) unless selected_factory_receipt?(reference: reference, digest: digest)
 
-              material = @owner.read_material(scope_ref: @arguments[:scope_ref], operation_id: @arguments[:operation_id], reference: reference,
-                                              digest: digest, role: 'factory_receipt', task_context: @task_context)
-              @owner.reject!(reason: material[:reason]) unless material[:success]
-              @owner.reject!(reason: :digest_mismatch) unless Digest::SHA256.hexdigest(material[:material]) == digest
-              receipt = Legion::Extensions::Developer::Helpers::ProjectSchema.json_load(material[:material])
+              evidence = recorded_material.read(reference: reference, digest: digest, role: 'factory_receipt', action: 'factory_receipt')
+              receipt = evidence[:artifact]
               @owner.reject!(reason: :factory_receipt_contract_unavailable) unless valid_factory_receipt?(receipt: receipt)
               Legion::Extensions::Developer::Helpers::ProjectSchema.bytes(value: receipt[:coverage])
               {
@@ -108,7 +147,7 @@ module Legion
             end
 
             def selected_factory_receipt?(reference:, digest:, **)
-              return false unless reference.is_a?(String) && digest.is_a?(String) && @assignment[:terminal_selection] == 'factory_receipt'
+              return false unless @candidate && reference.is_a?(String) && digest.is_a?(String) && @assignment[:terminal_selection] == 'factory_receipt'
 
               selection_ref = @assignment[:terminal_selection_ref]
               selection_digest = @assignment[:terminal_selection_digest]
@@ -173,10 +212,12 @@ module Legion
             def evidence(acknowledgement:, **)
               request = {
                 project_ref: @assignment[:project_ref], request_ref: @assignment[:request_ref], request_revision: @assignment[:request_revision],
-                request_digest: @assignment[:request_digest], scope_ref: @arguments[:scope_ref]
+                request_digest: @assignment[:request_digest]
               }
               effect = { kind: 'material', identity: acknowledgement&.dig(:reference), task_id: @task_context[:task_id] }
-              unless local_owner?
+              if local_owner?
+                request[:scope_ref] = @arguments[:scope_ref]
+              else
                 request[:tenant_id] = @task_context[:tenant_id]
                 effect[:root_task_id] = @task_context[:master_id] || @task_context[:task_id]
               end
@@ -206,7 +247,8 @@ module Legion
             def completed(result:, acknowledgement:, **)
               @arguments.merge(success: true, status: 'task.completed', outcome: result[:outcome].to_sym,
                                receipt_ref: acknowledgement[:reference], receipt_digest: acknowledgement[:digest], effect: @prior[:receipt])
-                        .merge(@factory)
+                        .merge(@factory).merge(result.slice(:measurement_ref, :measurement_digest, :status, :implementation_ref, :source_set_digest)
+                                                  .except(:status))
             end
 
             def unavailable(reason:, **)

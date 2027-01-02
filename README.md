@@ -56,10 +56,12 @@ this Ruby namespace and file-path correction.
 
 Native extension Data discovery applies migration 001 and loads the named
 `Legion::Extensions::Developer::Data::Model::{DeveloperRequest,DeveloperMaterial,DeveloperEffect}` models. Keep its additive
-tables when reversing a package upgrade. Custody is disabled by default:
+tables when reversing a package upgrade. Custody and construction default to enabled;
+explicit false settings remain effective:
 
 ```ruby
-{ custody: { enabled: false, max_material_bytes: 1_048_576, max_manifest_entries: 1024 } }
+{ custody: { enabled: true, local_enabled: true, max_material_bytes: 1_048_576, max_manifest_entries: 1024 },
+  build: { enabled: true, service_enabled: true } }
 ```
 
 Configure this under `extensions.developer` through normal host settings. Enabling
@@ -492,3 +494,92 @@ native extension matches the preview ABI. Stable Ruby uses normal platform resol
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Reading project outcomes
+
+`Requests.status(project_ref:, request_ref:, **)` and the pure helper
+`Legion::Extensions::Developer::Helpers::RequestStatus.read(project_ref:, request_ref:, task_context: nil, **)`
+read existing owner-scoped request, assignment, effect and material records. Neither
+submits work. A committed terminal result returns its original operation/input/receipt
+references and digests, raw `result` document and original `effect` receipt. An actual
+independent Eval assessment additionally returns `assessment` with its custody
+`reference`, `digest`, raw `artifact`, producer `effect` and operation/input identity.
+An artifact-only Factory receipt remains a technical result with unassessed quality.
+Missing terminal evidence stays pending; conflicting evidence returns unavailable.
+
+Construction uses public `Legion::LLM.chat` with native model selection and eligible
+tool discovery. Requests and Construction declare their complete continuation results
+for native Host persistence before Tasker checks installed relationships.
+
+Original imported material descriptors may declare
+`source: { native_task_ref:, function_id:, scope_ref:, source_operation:, input_ref:, input_digest: }`.
+The first Request insertion captures its actual native recording task/function and exact
+material commitments in nullable `original_recording_context` metadata. Reads project
+those source fields only when they match that server-recorded context and the original
+input declaration. The catalog label stays separate from native operation identity.
+Historical rows have no backfill and cannot gain verified provenance from a descriptor
+alone. The additive fleet and LOCAL Request migrations preserve existing bytes and rows.
+Storage records provenance; it does not award an independent assessment.
+
+Results can also record an actual Validator `project_measurement` without a construction
+candidate. It retains the original measurement and verification commitments, recording
+an observed, failed or unassessed technical outcome. Factory-selected Results additionally
+verify the original Factory producer effect and exact receipt role. Missing selectors,
+changed selectors and required-next failures hold without a successful routing result.
+
+For recovery only, `RequestStatus.read` accepts the saved `invocation_ref` and
+`invocation_digest` alongside the original public pair. It reopens that exact
+owner/tenant-scoped row and returns `recovery_only: true`, the original native origin
+pair and `original_request` as the raw immutable request Hash. The current task context
+is retained. Known-digest `read_material` and `effect` accept the same optional origin
+references to read original assignments, source, candidate and implementation material.
+Missing, conflicting or ambiguous origin data never selects the latest revision.
+This read makes no eligibility decision and creates no task, proposal or effect.
+
+An explicit `outputs.implementation` slot can record a static Exec implementation.
+Its `exec_manifest` template declares the intended final paths, roles and integer modes,
+plus explicit `entry`, `receiver`, `method`, `calling_convention: 'keyword'` and dependency
+name/version commitments. Construction fills only actual byte lengths/hashes/bytes from
+the permitted edited source set, uses the server's configured runtime/isolation limits,
+and commits the resulting `implementation` material. The candidate contains its exact
+`implementation_ref`, `implementation_digest` and `implementation_source_set_digest`.
+The existing candidate `source_set_digest` remains the original parent commitment;
+`parent_source_manifest` and `original_request` keep that parent vector distinct.
+No execution receipt is created by this static adaptation. Observation can consume
+that exact implementation through its declared material reference and public input.
+Independently assessed construction first verifies the actual sealed evaluator and
+keeps its exact expected/control/verifier material references out of authoring inputs.
+
+Selected suite verification requires Exec 0.1.29's existing synchronous
+`ProjectVerification#produce` helper. The original immutable verify assignment carries
+`project_root` (the explicitly approved canonical local workspace) and the existing
+nine-key `verification_binding` with reviewed complete source/check bytes. Workspace
+placement does not erase or manufacture a workload tenant. `Verification.record`
+executes that helper in its actual current native job, preserves actual ordered child
+execution references, and commits the report through the ordinary material owner.
+Legacy `producer_result` remains accepted as input but cannot establish execution.
+Missing eligible source is a clean refusal. The actual source marker is saved in the
+existing effect transition before report publication; incomplete recovery never
+relaunches checks, and historical receipts without that source remain unverified.
+`RecordedMaterial.read` also exposes exact `material_bytes` alongside its decoded artifact.
+
+The current native LLM audit proves exact captured Canonical fields and selected
+callable return, while submission/conformance and remote consumption remain unknown.
+Matching source ranges therefore remain an inspectable unknown observation, with no
+fresh-use credit. Cache replay never establishes fresh context consumption. Ordinary
+authoring remains available while stronger evidence is absent.
+
+For an ordinary observed String used as context, predeclare `observe.outputs.context`
+with role `context`, expected absence and a byte budget. The following operation declares
+`context_projection: { schema: 1, label:, required:, max_bytes: }`. Observe stores the exact
+UTF-8 `observation.output` bytes only after matching `raw_string_sha256`; its original
+completed effect adds the genuine acknowledgement under `observed_result.context_output`.
+The normal committed successor assignment receives a schema-1 `context` document pointing
+to that raw material. Its lineage preserves actual producer/task, public input pair,
+raw output pair, full observation material pair, and separate raw/serialized/source-set/
+implementation/execution commitments where present. The enclosing observation JSON is
+never used as the relevant-file text. Replay reopens the same output and assignment;
+non-String, over-budget or unverifiable output does not route a successful empty input.
+Initial materials cannot preseed declared output/effect references. Generic initial
+input materials remain supported. Unknown/replayed context observations retain their
+original receipt identity; they never gain fresh-use credit.

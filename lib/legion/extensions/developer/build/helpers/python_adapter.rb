@@ -18,6 +18,8 @@ module Legion
             PYTHON_MODES = %w[100644 100755].freeze
 
             def inspect_project(assignment:, sources:, **)
+              return { success: false, reason: :unsupported_project_checks } if assignment.is_a?(Hash) && Array(assignment[:required_checks]).any?
+
               return { success: false, reason: :unsupported_project } unless valid_sources?(sources: sources)
 
               contract = configuration(assignment: assignment)
@@ -82,6 +84,7 @@ module Legion
               return { success: false, reason: :invalid_proposal } unless valid_sources?(sources: sources)
 
               contract = configuration(assignment: assignment)
+              return { success: false, reason: :unsupported_project } unless declared_layout?(contract: contract, sources: sources)
               return { success: false, reason: :unsupported_project } unless declared_dependencies?(contract: contract, sources: sources)
 
               {
@@ -121,7 +124,7 @@ module Legion
               return false unless python_files.all? { |path| contract[:roots].any? { |root| under_root?(path: path, root: root) } }
               return false unless contract[:roots].any? { |root| under_root?(path: contract[:entry], root: root) }
 
-              contract[:convention] != 'package' || package_layout?(entry: contract[:entry], sources: sources)
+              contract[:convention] != 'package' || package_layout?(entry: contract[:entry], roots: contract[:roots], sources: sources)
             end
 
             def declared_dependencies?(contract:, sources:, **)
@@ -168,16 +171,20 @@ module Legion
               legal = legal_edits.find { |item| item.is_a?(Hash) && item[:path] == edit[:path] }
               return false unless legal
 
-              case edit_action(edit: edit)
-              when 'create'
+              if edit_action(edit: edit) == 'create'
                 legal[:action] == 'create' && legal[:expected_absence] == true && !sources.key?(edit[:path])
-              when 'replace'
-                legal[:action] == 'replace' && sources[edit[:path]].b == edit[:before].b &&
-                  legal[:prior_digest] == Digest::SHA256.hexdigest(edit[:before]) && edit[:after].b != edit[:before].b
-              when 'remove'
-                legal[:action] == 'remove' && sources[edit[:path]].b == edit[:before].b &&
-                  legal[:prior_digest] == Digest::SHA256.hexdigest(edit[:before])
+              else
+                permitted_existing_edit?(legal: legal, edit: edit, sources: sources)
               end
+            end
+
+            def permitted_existing_edit?(legal:, edit:, sources:, **)
+              action = edit_action(edit: edit)
+              before = sources[edit[:path]]
+              return false unless before.is_a?(String) && before.b == edit[:before].b &&
+                                  legal[:prior_digest] == Digest::SHA256.hexdigest(edit[:before]) && legal[:action] == action
+
+              action == 'remove' || edit[:after].b != edit[:before].b
             end
 
             def apply_edit(sources:, edit:, format:, **)
@@ -195,12 +202,15 @@ module Legion
               'replace'
             end
 
-            def package_layout?(entry:, sources:, **)
+            def package_layout?(entry:, roots:, sources:, **)
+              root = roots.select { |candidate| under_root?(path: entry, root: candidate) }.max_by(&:length)
+              prefix = root == '.' ? [] : root.split('/')
               directories = entry.split('/')[0...-1]
-              return true if directories.empty?
+              packages = directories.drop(prefix.length)
+              return false if packages.empty?
 
-              directories.each_index.any? do |index|
-                sources.key?((directories[0..index] + ['__init__.py']).join('/'))
+              packages.each_index.all? do |index|
+                sources.key?((prefix + packages[0..index] + ['__init__.py']).join('/'))
               end
             end
 
